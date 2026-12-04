@@ -1,7 +1,7 @@
 {
   "id": "qwen-4-35b-a3b-iq3xxs-mtp",
   "displayName": "Qwen4 35B-A3B IQ3_XXS + MTP",
-  "description": "Qwen4 35B-A3B MoE (3B activos), Unsloth UD-IQ3_XXS en dos partes: la primera trae el modelo y el MTP integrado; la segunda, la tabla engram/PLE IQ4_NL (20B valores), que va a RAM con lectura diferida. Parte de los expertos corre en CPU (--n-cpu-moe) para entrar en 16 GB con 64K de contexto. Solo texto.",
+  "description": "Qwen4 35B-A3B MoE (3B activos), Unsloth UD-IQ3_XXS en dos partes: la primera trae el modelo y el MTP integrado; la segunda, la tabla engram/PLE IQ4_NL (20B valores), que se carga entera en RAM (--load-mode none; con mmap o lectura diferida desde el HDD el decode cae a 0,4–5 t/s). Los expertos de 8 capas corren en CPU (--n-cpu-moe 8) para entrar en 16 GB con 64K de contexto; el contenedor usa ~14 GB de RAM. Solo texto.",
   "runtime": {
     "adapter": "llama-cpp",
     "repository": "https://github.com/ggml-org/llama.cpp.git",
@@ -42,11 +42,11 @@
       "-ot",
       "per_layer_token_embd=CPU",
       "--n-cpu-moe",
-      "16",
+      "8",
       "--load-mode",
-      "mmap",
+      "none",
       "--lazy-mode",
-      "on",
+      "off",
       "--spec-type",
       "draft-mtp",
       "--spec-draft-n-max",
