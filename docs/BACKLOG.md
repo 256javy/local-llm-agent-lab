@@ -23,7 +23,7 @@ Estado confirmado al 2026-08-31:
   contienen el upgrade CUDA 13, la promoción de la TUI Rust, `llama-bench`
   nativo y la base inmutable del store de trazas, respectivamente. El PR #3
   documentó el roadmap que conecta benchmarks y trazas.
-- CUDA 13.0.3 y llama.cpp b10689 están validados en la RTX 5060 Ti con Gemma
+- CUDA 13.0.3 y llama.cpp master `ff5a233` (post v0.7.0; I-17) están validados en la RTX 5060 Ti con Gemma
   12B, Qwen 3.6 y Qwen 3.8. Gemma 26B es el único perfil cuyo GGUF no está
   descargado.
 - Los modelos activos viven en `LLM_LAB_DATA_DIR`; el archivo frío configurable
@@ -314,6 +314,142 @@ evidencia contradictoria.
 - Observación: Qwen 3.6 Q2 copia mal rutas largas (UUID) y escribe archivos en
   directorios inexistentes; preferir Qwen 3.8 o Gemma para edición.
 
+### I-17 — Actualización de tooling: llama.cpp v0.7.0 (CUDA 13.2.1 descartado)
+
+Rama `chore/tooling-cuda-llamacpp-update`. Driver host 595.104.02 (CUDA 13.2).
+Cada cambio se valida por separado para atribuir diferencias de rendimiento.
+
+- [x] **Paso 1 — CUDA 13.0.3 → 13.2.1** en ambas etapas del Dockerfile, sin
+      tocar llama.cpp (`57291f2`). A/B con `llm-lab bench` (standard, r5) sobre
+      `gemma-4-12b-qat-mtp`, mismo driver 595 y misma revisión (2026-10-18):
+
+      | Prueba | 13.0.3 t/s | 13.2.1 t/s | Δ |
+      |---|---:|---:|---:|
+      | pp512 | 2424,0 | 2504,9 | +3,3 % |
+      | pp2048 | 2378,4 | 2465,0 | +3,6 % |
+      | pp8192 | 2245,1 | 2317,0 | +3,2 % |
+      | tg128 | 54,4 | 54,6 | +0,3 % |
+      | tg512 | 54,3 | 54,4 | +0,2 % |
+      | tg128-d8192 | 51,5 | 51,5 | 0 % |
+      | tg128-d16384 | 49,6 | 49,6 | 0 % |
+
+      Servidor con MTP: `smoke` y `performance` pasan; mediana
+      `performance-code` 0,233 s (baseline 0,239 s con driver 580).
+      Evidencia: `benchmark-results/llama-bench/cuda-ab/` y
+      `benchmark-results/17923408{19,20}-*`.
+      **Descartado:** con 13.2.1, `qwen-3.8-27b-iq3xxs-mtp` genera texto basura
+      (HTTP 500 `peg-native format` con `57291f2`; salida ilegible con v0.7.0).
+      Con la misma revisión, driver y GGUF sobre 13.0.3, smoke pasa. Gemma Q4_K
+      no se ve afectado. Se vuelve a 13.0.3; reevaluar con la próxima CUDA o
+      llama.cpp, empezando por el smoke de qwen IQ3_XXS.
+- [~] **Paso 2 — llama.cpp `57291f2` (b10689) → v0.7.0 (`620d222`, b11669)**
+      en los cinco perfiles base. El objeto del tag anotado es `757cad02`; se fija
+      el commit. v0.7.0 elimina `--mmap`: `qwen-3.6-moe-2bit` usa
+      `--load-mode mmap` y `llm-lab bench` lo traduce. Qwen IQ3_XXS sobre 13.0.3:
+      smoke ✅. Matriz v0.7.0 + CUDA 13.0.3 (2026-10-18, 16 perfiles, suites
+      locales ×1 + llama-bench standard r5; tg sin MTP):
+
+      | Perfil | smoke | tools | quality | context | perf s | pp2048 | tg128 | VRAM GiB |
+      |---|---|---|---|---|---:|---:|---:|---:|
+      | gemma-4-12b-qat | 2/2 | 2/2 | 3/3 | 3/3 | 0,23 | 2436 | 54,2 | 9,3 |
+      | gemma-4-12b-q6kxl | 2/2 | 2/2 | 3/3 | 3/3 | 0,35 | 1915 | 35,2 | 12,9 |
+      | gemma-4-12b-q80 | 2/2 | 2/2 | 3/3 | 3/3 | 0,38 | 2298 | 30,5 | 14,7 |
+      | gemma-4-26b-a4b-qat | 2/2 | 2/2 | 3/3 | 2/3 | 0,17 | 3646 | 125,2 | 14,5 |
+      | gemma-4-26b-a4b-iq4xs | 2/2 | 2/2 | 3/3 | 3/3 | 0,20 | 3446 | 93,5 | 14,1 |
+      | gemma-4-26b-a4b-q3kxl | 2/2 | 2/2 | 3/3 | 3/3 | 0,19 | 3501 | 95,2 | 13,4 |
+      | gemma-4-31b-iq3xxs | 2/2 | 2/2 | 3/3 | 3/3 | 0,49 | 883 | 28,2 | 14,4 |
+      | gemma-4-31b-q2kxl | 2/2 | 2/2 | 3/3 | 3/3 | 0,58 | 678 | 29,1 | 14,3 |
+      | gemma-4-31b-q3ks | 2/2 | 2/2 | 3/3 | sin JSON | 0,59 | 728 | 26,2 | 15,2 |
+      | gemma-4-e4b-qat | 2/2 | 1/2 | 3/3 | 3/3 | 0,25 | 5713 | 109,2 | 5,0 |
+      | gemma-4-e4b-q80 | 2/2 | 1/2 | 3/3 | 3/3 | 0,36 | 5462 | 68,6 | 6,3 |
+      | qwen-3.6-moe-2bit | 1/2 | 2/2 | 3/3 | 3/3 | 0,20 | 2724 | 116,0 | 13,0 |
+      | qwen-3.8-27b-iq3xxs | 2/2 | 2/2 | 3/3 | 3/3 | 0,35 | 1013 | 32,0 | 11,8 |
+      | qwen-3.8-27b-iq3s | 2/2 | 2/2 | 3/3 | 3/3 | 0,57 | 1021 | 30,2 | 12,5 |
+      | qwen-3.8-27b-q3kxl | 2/2 | 2/2 | 3/3 | 3/3 | 0,42 | 1055 | 28,8 | 13,6 |
+      | qwen-3.8-27b-iq4xs | 2/2 | 2/2 | 3/3 | 3/3 | 0,43 | 1076 | 27,5 | 14,6 |
+
+      Hallazgos: v0.7.0 sube Qwen 3.8 IQ3_XXS de 22,8 a 32,0 t/s en tg128 y de 850 a 1013 t/s en
+      pp2048 (Gemma 12B QAT sin cambios). Las variantes QAT Q4 son las más
+      rápidas de su familia (26B QAT 125 t/s frente a 93–95 t/s de IQ4_XS/Q3_K_XL). Las suites
+      locales siguen saturadas: la elección entre variantes requiere
+      pi-agent-bench. E2B (BF16 y QAT) falla `smoke-tool` y queda descartado como agente.
+      Los fallos de context/tools/smoke son de capacidad del modelo, no del runtime;
+      31B Q3_K_S no completa context con 24K. Evidencia:
+      `benchmark-results/llama-bench/{llamacpp-ab/v070,variants}/`.
+- [x] **Paso 3 — master `ff5a233` (52 commits sobre v0.7.0)** fijado en todos
+      los perfiles. A/B con llama-bench en 7 perfiles: pp2048 +1,5 a +2,4 %, tg128 +1,0 a
+      +5,2 % (máximo en Gemma 26B QAT, 125→132 t/s, por la fusión top-k MoE `f2f667b02`);
+      sin regresiones y smoke 7/7. El MMVQ low-bit aporta ~1–2 % en Blackwell.
+      Evidencia: `benchmark-results/llama-bench/llamacpp-ab/master/`.
+- Roles: E4B queda como asistente de visión/texto (Odontia y similares), no como
+      agente con tools; E2B descartado.
+- [~] Variantes de cuantización (perfiles `experimental`, solo texto, en el HDD):
+      Qwen 3.8 27B IQ3_S, Q3_K_XL, IQ4_XS (descargadas); Gemma 4 12B Q6_K_XL/Q8_0,
+      26B-A4B IQ4_XS/Q3_K_XL, 31B IQ3_XXS/Q2_K_XL/Q3_K_S, E4B Q8_0, E2B BF16 y
+      E2B QAT Q4_K_XL (en descarga). Pendiente sin descargar: 26B-A4B Q4/Q5 con
+      `--n-cpu-moe`.
+- [x] `llm-lab pull` descarga los GGUF en el host con un lock por perfil
+      (reanuda `.part`, reintenta y verifica sha256); ya no toma el lock de control
+      ni hace `compose down`, así que se puede descargar con otro perfil activo.
+      Agrega `--models-only` y `--runtime-only`.
+- [x] Perfiles retirados (2026-10-18, GGUF borrados del HDD): Gemma 4 31B Q3_K_S (no
+      completó context con 24K) y Q2_K_XL, E2B BF16 y QAT Q4_K_XL (E2B descartado) y
+      Qwen 3.6 MoE 2-bit (superado por Qwen 3.8 27B). Se recuperan desde git.
+- [~] Selección de `candidate` (2026-10-18/19, master `ff5a233`, CUDA 13.0.3).
+      pi-agent-bench (26 tareas × baseline/local, 1 repetición, THINKING=off):
+
+      | Perfil | baseline | local | daño b/l | tools/tarea | errores tool b/l |
+      |---|---:|---:|---:|---:|---:|
+      | qwen-3.8-27b-iq3xxs-mtp | 24/26 | 25/26 | 2/0 | 7,3 | 12/12 |
+      | qwen-3.8-27b-q3kxl-mtp | 24/26 | 24/26 | 2/1 | 6,6 | 6/8 |
+      | gemma-4-26b-a4b-q3kxl-mtp | 22/26 | 23/26 | 3/1 | 10,3 | 27/29 |
+      | gemma-4-26b-a4b-qat-mtp | 20/26 | 22/26 | 3/3 | 12,5 | 39/64 |
+      | gemma-4-31b-iq3xxs-mtp | inválido: llama-server abortó con `CUDA error: the launch timed out` |
+
+      BFCL v4 (`benchmarks/bfcl/run.sh`, muestra fija de 50 casos por categoría, FC
+      por `/v1/chat/completions`), % de aciertos:
+
+      | Categoría | Qwen IQ3_XXS | Qwen Q3_K_XL | Gemma 26B Q3_K_XL | Gemma 26B QAT | Gemma 31B |
+      |---|---:|---:|---:|---:|---:|
+      | simple_python | 94 | 90 | 88 | 92 | 90 |
+      | multiple | 92 | 94 | 92 | 92 | 94 |
+      | parallel | 94 | 92 | 92 | 92 | 92 |
+      | parallel_multiple | 78 | 86 | 84 | 78 | 92 |
+      | irrelevance | 86 | 78 | 80 | 74 | 86 |
+      | live_simple | 82 | 86 | 86 | 90 | 84 |
+      | live_multiple | 68 | 72 | 64 | 62 | 66 |
+      | live_irrelevance | 66 | 60 | 68 | 66 | 58 |
+      | multi_turn_base | 74 | 76 (34/50) | 80 | 80 | 25 (4/50) |
+      | Promedio | 81,6 | 81,6 | 81,6 | 80,7 | — |
+
+      BFCL no discrimina (±6-12 pp con 50 casos): todos llaman tools igual de bien, así
+      que la diferencia en Pi está en la planificación de tareas largas, no en las tool
+      calls. Propuesta: Qwen IQ3_XXS sigue como `candidate` de agente; Gemma 26B Q3_K_XL
+      pasa a `candidate` para apps con tool calling (odontia), porque iguala en BFCL a
+      ~3× la velocidad, y reemplaza a QAT, que pierde en pi-agent-bench. Para retirar:
+      Qwen Q3_K_XL (sin ganancia, más VRAM y más lento), Gemma 31B (lento, inestable y
+      no gana en nada) y Gemma 26B QAT, salvo que odontia necesite su latencia.
+      Incidencias: `CUDA error: the launch timed out` con Gemma 31B y 26B Q3_K_XL (no
+      con Qwen) en prompts largos, probablemente por el watchdog del display en la GPU
+      con X; `run.sh` reinicia el servidor y regenera los casos con error de conexión.
+      Claude Code mató dos corridas por presión de RAM (swap 8 GB); conviene correrlas
+      con la sesión gráfica liviana.
+
+### I-18 — Benchmarks de calidad por cuantización y agentic
+
+Investigación del 2026-10-18 (fuentes en la sesión; hay datos sin verificar):
+
+- [ ] **P3** KLD con `llama-perplexity`: `llm-lab kld <perfil> --reference <perfil>`
+      está implementado, pero no se usa como criterio. Las cuantizaciones se eligen
+      por su desempeño real en este hardware (velocidad, suites y pi-agent-bench),
+      no por la distancia a una referencia.
+- [ ] **P1** BFCL v4 (tool calling multi-turn/agentic), directo o vía EvalScope.
+- [ ] **P2** Aider Polyglot (225 ejercicios, 6 lenguajes) contra `:18080/v1`.
+- [ ] **P2** Terminal-Bench 2.0 (Harbor), subset; resolver el ruteo de LiteLLM.
+- [ ] **P3** GuideLLM / `llama-batched-bench` para TTFT y concurrencia.
+- Descartados por costo/validez: SWE-bench Verified completo y tau2-bench con
+  un simulador local.
+
 ### I-16 — Tierlist de modelos y almacenamiento
 
 - [x] Modelos en el HDD (2026-10-10): `LLM_LAB_DATA_DIR=/mnt/storage-lv/local-llm-agent-lab`
@@ -416,7 +552,12 @@ evidencia contradictoria.
     (13/20 por la API, 9/20 en crudo; mismas probabilidades por ambas vías,
     no es un defecto de llama.cpp).
   - [ ] **P1** Repetir Qwen 3.8 y Qwen 3.6 sin context files para que la
-    matriz principal sea comparable. Evidencia: `.local/jev-reviews/bench-{mW6wZM,SbL8Sp,IBMMbF,l647AA}`.
+    matriz principal sea comparable. Verificado 2026-10-11 con un proxy que
+    captura la request: el prompt de sistema es solo el de Pi (2 862
+    caracteres, sin `~/AGENTS.md` ni el del lab). Banco ampliado a 26 tareas
+    (`pi-agent-bench@dadf87c`, categoría `large`: 5 tareas multiarchivo de
+    14–22 tool calls con casos ocultos); pendiente correr Qwen 3.8 y Gemma
+    26B con `clients/pi/jev-reviewer/scripts/night-matrix.sh`. Evidencia: `.local/jev-reviews/bench-{mW6wZM,SbL8Sp,IBMMbF,l647AA}`.
 - [x] **P1** Multimodal y perfil E4B (2026-10-11):
   - Los perfiles aceptan `multimodalProjector` (artefacto con revisión y
     sha256 → `--mmproj`). Los clientes declaran `image` solo con
@@ -442,7 +583,18 @@ evidencia contradictoria.
     (`bench-yiWnAO`). Suite `tools` falla porque el fixture no envía
     `enable_thinking` y llama.cpp activa el razonamiento por defecto; con
     `enable_thinking: false` acierta 10/10 en 14 tokens.
-- [ ] **P1** Probar LiteRT-LM como backend de Gemma 4 (investigación
+- [ ] **P3** LiteRT-LM como runtime alternativo permanente (2026-10-18): no se
+      espera que supere a llama.cpp CUDA, pero es el runtime de Google para Gemma y
+      sirve para probar lo que publiquen (modelos `.litertlm`, MTP, multimodal) y
+      contrastar con las apps Android (`gemma-field`, `edge-ai-lab`, en
+      `litertlm-android` 0.13.1). Estado: v0.18.0 sigue siendo la última versión; #2992 (FP16
+      basura en Blackwell) sigue abierto y el workaround es FP32. E4B `.litertlm` (general
+      y `-gpu`) descargados en `models/litert/gemma-4-e4b`. Plan: imagen con
+      Vulkan (`NVIDIA_DRIVER_CAPABILITIES=…,graphics`, verificar con `vulkaninfo`),
+      CPU vs GPU FP16 vs FP32, bench contra `gemma-4-e4b-q80-mtp`, `serve` detrás
+      de `:18080/v1` y adaptador declarativo `litert-lm`. Revisar releases en cada
+      sesión de upgrade de tooling.
+- [ ] Antecedente: probar LiteRT-LM como backend de Gemma 4 (investigación
       2026-10-10, v0.18.0, Apache-2.0: Linux usa WebGPU/Dawn sobre Vulkan, no
       CUDA; `litert-lm serve` OpenAI-compatible con tools, sin reutilizar KV
       entre requests ni separar razonamiento; 26B-A4B solo en 15,8 GB, no entra

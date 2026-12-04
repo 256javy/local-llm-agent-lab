@@ -17,7 +17,7 @@ RUN git init /src/llama.cpp \
 RUN cmake -S /src/llama.cpp -B /src/llama.cpp/build -G Ninja \
        -DCMAKE_BUILD_TYPE=Release ${LLAMA_CPP_CMAKE_ARGS} \
        -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
-    && cmake --build /src/llama.cpp/build --target llama-server llama-bench -j "$(nproc)"
+    && cmake --build /src/llama.cpp/build --target llama-server llama-bench llama-perplexity -j "$(nproc)"
 
 FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04
 
@@ -28,6 +28,7 @@ RUN apt-get update \
 
 COPY --from=builder /src/llama.cpp/build/bin/llama-server /usr/local/bin/llama-server
 COPY --from=builder /src/llama.cpp/build/bin/llama-bench /usr/local/bin/llama-bench
+COPY --from=builder /src/llama.cpp/build/bin/llama-perplexity /usr/local/bin/llama-perplexity
 COPY docker/llama-cpp/entrypoint.sh /usr/local/bin/llm-lab-entrypoint
 RUN chmod +x /usr/local/bin/llm-lab-entrypoint
 
