@@ -1,0 +1,64 @@
+{
+  "id": "inkling-2-mini-q3kxl",
+  "displayName": "Inkling 2 Mini Q3_K_XL",
+  "description": "Inkling 2 Mini, Unsloth UD-Q3_K_XL. Los expertos de las capas 20-23 van a CPU con -ot; no se usa --n-cpu-moe porque mover expertos de las capas en bucle (6-17) da NaN en CUDA (llama.cpp #32710). Solo texto.",
+  "runtime": {
+    "adapter": "llama-cpp",
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "revision": "74e7f44650e264c311e777cd894e24f9847dc050",
+    "cmakeArgs": [
+      "-DGGML_CUDA=ON",
+      "-DGGML_NATIVE=OFF",
+      "-DBUILD_SHARED_LIBS=OFF",
+      "-DCMAKE_CUDA_ARCHITECTURES=120"
+    ]
+  },
+  "model": {
+    "repository": "unsloth/Inkling-2-Mini-GGUF",
+    "file": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+    "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+    "sha256": "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"
+  },
+  "server": {
+    "contextSize": 32768,
+    "parallel": 1,
+    "arguments": [
+      "-ngl",
+      "99",
+      "-fa",
+      "on",
+      "-ctk",
+      "q8_0",
+      "-ctv",
+      "q8_0",
+      "-ot",
+      "blk\\.(2[0-3])\\.ffn_.*_exps\\.=CPU",
+      "--jinja",
+      "--temp",
+      "1.0",
+      "--top-p",
+      "1.0",
+      "--top-k",
+      "0",
+      "--min-p",
+      "0",
+      "--reasoning-budget",
+      "4096",
+      "--reasoning-budget-message",
+      "Enough thinking. I will act now with the information I have."
+    ]
+  },
+  "requirements": {
+    "minimumVramGiB": 14,
+    "recommendedVramGiB": 16
+  },
+  "capabilities": {
+    "chatCompletions": true,
+    "responses": "verify",
+    "toolCalling": "verify",
+    "reasoning": true,
+    "vision": false,
+    "audio": false
+  },
+  "status": "experimental"
+}
