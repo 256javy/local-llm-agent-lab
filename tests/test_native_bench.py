@@ -81,6 +81,27 @@ class ExecutionTests(unittest.TestCase):
             self.assertFalse(payload["mtpMeasured"])
             self.assertEqual(payload["runtimeRevision"], profile["runtime"]["revision"])
             self.assertTrue((manifest_path.parent / "summary.md").exists())
+            self.assertIsNone(payload["loraApplied"])
+
+    def test_lora_profile_benches_shared_base_and_marks_lora_unapplied(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            settings = load_settings(ROOT)
+            settings = settings.__class__(**{**settings.__dict__, "data_dir": root / "data", "data_mount": None})
+            profile = load_profiles(ROOT)["inkling-2-mini-pi-q3kxl"]
+            model = settings.data_dir / "models" / "inkling-2-mini-q3kxl" / profile["model"]["file"]
+            model.parent.mkdir(parents=True)
+            model.write_text("fixture", encoding="utf-8")
+            row = [{"avg_ts": 1.0, "stddev_ts": 0.1}]
+            runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(row), ""))
+            manifest_path = execute_native_bench(
+                settings, profile, matrix_path=ROOT / "benchmarks/native-matrix.json",
+                output_root=root / "results", repetitions=1, runner=runner,
+            )
+            command = runner.call_args.args[0]
+            self.assertIn(f"/models/inkling-2-mini-q3kxl/{model.name}", command)
+            self.assertNotIn("--lora", command)
+            self.assertFalse(json.loads(manifest_path.read_text(encoding="utf-8"))["loraApplied"])
 
 
 if __name__ == "__main__":
