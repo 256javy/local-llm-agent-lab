@@ -1,7 +1,7 @@
 {
   "id": "inkling-2-mini-q3kxl",
   "displayName": "Inkling 2 Mini Q3_K_XL",
-  "description": "Inkling 2 Mini, Unsloth UD-Q3_K_XL. Los expertos de las capas 20-23 van a CPU con -ot; no se usa --n-cpu-moe porque mover expertos de las capas en bucle (6-17) da NaN en CUDA (llama.cpp #32710). Solo texto.",
+  "description": "Inkling 2 Mini, Unsloth UD-Q3_K_XL, entero en GPU (requiere los 16 GB libres). Si hace falta descargar expertos a CPU, usar -ot sobre las capas 18-23 y no --n-cpu-moe: mover expertos de las capas en bucle (6-17) da NaN en CUDA (llama.cpp #32710). Solo texto.",
   "runtime": {
     "adapter": "llama-cpp",
     "repository": "https://github.com/ggml-org/llama.cpp.git",
@@ -31,8 +31,6 @@
       "q8_0",
       "-ctv",
       "q8_0",
-      "-ot",
-      "blk\\.(2[0-3])\\.ffn_.*_exps\\.=CPU",
       "--jinja",
       "--temp",
       "1.0",
