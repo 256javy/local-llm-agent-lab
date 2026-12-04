@@ -5,7 +5,8 @@ profile_file="${LLM_LAB_PROFILE_FILE:-/opt/llm-lab/profile.json}"
 [[ -r "${profile_file}" ]] || { echo "ERROR: perfil no legible: ${profile_file}" >&2; exit 2; }
 
 profile_id="$(jq -r '.id' "${profile_file}")"
-model_dir="/models/${profile_id}"
+# `modelDirectory` permite que varios perfiles compartan el GGUF base (p. ej. con LoRA distintos).
+model_dir="/models/$(jq -r '.modelDirectory // .id' "${profile_file}")"
 mkdir -p "${model_dir}"
 
 # Un artefacto declara `file` + `sha256` o una lista `files` (GGUF dividido).
@@ -62,6 +63,16 @@ fi
 if jq -e '.multimodalProjector != null' "${profile_file}" >/dev/null; then
   mmproj_path="$(download_artifact '.multimodalProjector' | tail -n 1)"
   args+=(--mmproj "${mmproj_path}")
+fi
+
+if jq -e '.loraAdapter != null' "${profile_file}" >/dev/null; then
+  lora_path="$(download_artifact '.loraAdapter' | tail -n 1)"
+  lora_scale="$(jq -r '.loraAdapter.scale // ""' "${profile_file}")"
+  if [[ -n "${lora_scale}" ]]; then
+    args+=(--lora-scaled "${lora_path}:${lora_scale}")
+  else
+    args+=(--lora "${lora_path}")
+  fi
 fi
 
 if [[ "${LLM_LAB_MODE:-serve}" == "pull" ]]; then

@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .core import LabError, Settings, compose_command, compose_env, file_sha256, require_data_mount
+from .core import LabError, Settings, compose_command, compose_env, file_sha256, model_directory, require_data_mount
 from .core import model_path as profile_model_path
 
 
@@ -158,7 +158,7 @@ def execute_native_bench(
         else:
             command = compose_command(
                 settings, "run", "--rm", "--no-deps", "--entrypoint", "llama-bench", "server",
-                "-m", f"/models/{profile['id']}/{model_path.name}", "-o", "json",
+                "-m", f"/models/{model_directory(profile)}/{model_path.name}", "-o", "json",
                 "-r", str(effective_repetitions), "-p", str(test.prompt_tokens),
                 "-n", str(test.generation_tokens), "-d", str(test.depth), *translated,
             )
@@ -184,6 +184,8 @@ def execute_native_bench(
         "translatedArguments": translated,
         "ignoredServerArguments": ignored,
         "mtpMeasured": False,
+        # llama-bench has no --lora: a profile with loraAdapter is measured on the bare base model.
+        "loraApplied": False if profile.get("loraAdapter") else None,
         "tests": results,
     }
     manifest_path = run_dir / "manifest.json"

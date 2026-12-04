@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -129,7 +130,25 @@ def is_template_name(value: Any) -> bool:
     return isinstance(value, str) and value.endswith(".jinja") and value == pathlib.PurePath(value).name and not value.startswith(".")
 
 
-ARTIFACT_KEYS = ("model", "draftModel", "multimodalProjector")
+PROFILE_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9.-]*")
+ARTIFACT_KEYS = ("model", "draftModel", "multimodalProjector", "loraAdapter")
+LORA_SERVER_FLAGS = ("--lora", "--lora-scaled")
+
+
+def model_directory(profile: dict[str, Any]) -> str:
+    """Subdirectorio de models/ con los artefactos del perfil; `modelDirectory` permite compartir un GGUF base."""
+    return profile.get("modelDirectory") or profile["id"]
+
+
+def lora_server_arguments(profile: dict[str, Any], directory: str) -> list[str]:
+    """Flags de llama-server para `loraAdapter`, con la ruta del adaptador bajo `directory`."""
+    adapter = profile.get("loraAdapter")
+    if not adapter:
+        return []
+    path = f"{directory}/{pathlib.PurePath(adapter['file']).name}"
+    if "scale" in adapter:
+        return ["--lora-scaled", f"{path}:{adapter['scale']}"]
+    return ["--lora", path]
 
 
 def artifact_files(artifact: dict[str, Any]) -> list[dict[str, Any]]:
@@ -179,6 +198,19 @@ def validate_artifact(artifact: Any, artifact_name: str, source: str) -> list[st
     return errors
 
 
+def validate_lora_adapter(adapter: Any, source: str) -> list[str]:
+    """Un LoRA es un único GGUF (llama.cpp no abre adaptadores divididos) con escala opcional."""
+    if not isinstance(adapter, dict):
+        return [f"{source}: loraAdapter debe ser un objeto"]
+    errors = validate_artifact({key: value for key, value in adapter.items() if key != "scale"}, "loraAdapter", source)
+    if "files" in adapter:
+        errors.append(f"{source}: loraAdapter usa file, no files")
+    scale = adapter.get("scale")
+    if "scale" in adapter and (isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale <= 0):
+        errors.append(f"{source}: loraAdapter.scale debe ser un número mayor que cero")
+    return errors
+
+
 def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[str]:
     errors: list[str] = []
     required = {"id", "displayName", "runtime", "model", "server", "requirements", "capabilities", "status"}
@@ -197,7 +229,13 @@ def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[st
     for artifact_name in ARTIFACT_KEYS:
         artifact = profile.get(artifact_name)
         if artifact is not None:
-            errors.extend(validate_artifact(artifact, artifact_name, source))
+            if artifact_name == "loraAdapter":
+                errors.extend(validate_lora_adapter(artifact, source))
+            else:
+                errors.extend(validate_artifact(artifact, artifact_name, source))
+    directory = profile.get("modelDirectory")
+    if directory is not None and not (isinstance(directory, str) and PROFILE_ID_PATTERN.fullmatch(directory)):
+        errors.append(f"{source}: modelDirectory debe ser un nombre de directorio como un id de perfil")
     server = profile.get("server", {})
     if not isinstance(server.get("contextSize"), int) or server.get("contextSize", 0) < 1024:
         errors.append(f"{source}: server.contextSize inválido")
@@ -205,6 +243,8 @@ def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[st
         errors.append(f"{source}: server.parallel inválido")
     if not isinstance(server.get("arguments"), list) or not all(isinstance(arg, str) for arg in server.get("arguments", [])):
         errors.append(f"{source}: server.arguments debe ser una lista de strings")
+    elif profile.get("loraAdapter") is not None and any(arg in LORA_SERVER_FLAGS for arg in server["arguments"]):
+        errors.append(f"{source}: con loraAdapter no se declara --lora/--lora-scaled en server.arguments")
     chat_template = profile.get("chatTemplate")
     if chat_template is not None:
         toggle = chat_template.get("thinkingToggleKwarg") if isinstance(chat_template, dict) else None
@@ -242,7 +282,7 @@ def load_profiles(repo_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
 def model_path(settings: Settings, profile: dict[str, Any]) -> pathlib.Path:
     """Ruta en el host del GGUF que se pasa a `-m` (la primera parte si el modelo está dividido)."""
     primary = artifact_files(profile["model"])[0]["file"]
-    return settings.data_dir / "models" / profile["id"] / pathlib.PurePath(primary).name
+    return settings.data_dir / "models" / model_directory(profile) / pathlib.PurePath(primary).name
 
 
 def get_profile(settings: Settings, profile_id: str) -> dict[str, Any]:

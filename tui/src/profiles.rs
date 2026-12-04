@@ -40,6 +40,19 @@ pub struct ArtifactSpec {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct LoraSpec {
+    pub repository: String,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub files: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct ArtifactFile {
     #[serde(default)]
     pub file: String,
@@ -73,6 +86,12 @@ pub struct Profile {
     pub draft_model: Option<ArtifactSpec>,
     #[serde(default)]
     pub multimodal_projector: Option<ArtifactSpec>,
+    /// Adaptador LoRA de un solo archivo (`--lora`/`--lora-scaled`).
+    #[serde(default)]
+    pub lora_adapter: Option<LoraSpec>,
+    /// Subdirectorio de `models/` compartido con otro perfil; por defecto el id.
+    #[serde(default)]
+    pub model_directory: Option<String>,
     pub server: ServerSpec,
     pub requirements: Requirements,
     pub status: String,
@@ -169,6 +188,33 @@ fn validate(profile: &Profile) -> Result<(), Vec<String>> {
     }
     if let Some(ref projector) = profile.multimodal_projector {
         validate_artifact(projector, "multimodalProjector", &mut errors);
+    }
+    if let Some(ref lora) = profile.lora_adapter {
+        if lora.repository.is_empty() || !lora.repository.contains('/') {
+            errors.push("loraAdapter.repository inválido".to_string());
+        }
+        if lora.files.is_some() {
+            errors.push("loraAdapter usa file, no files".to_string());
+        }
+        if lora.file.is_empty() {
+            errors.push("loraAdapter.file es obligatorio".to_string());
+        }
+        validate_sha(lora.sha256.as_deref(), "loraAdapter", &mut errors);
+        if lora.scale.is_some_and(|scale| scale <= 0.0) {
+            errors.push("loraAdapter.scale debe ser un número mayor que cero".to_string());
+        }
+    }
+    if let Some(ref directory) = profile.model_directory {
+        let valid = directory
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && directory
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+        if !valid {
+            errors.push("modelDirectory debe ser un nombre de directorio como un id de perfil".to_string());
+        }
     }
     if profile.server.context_size < 1024 {
         errors.push("server.contextSize inválido".to_string());

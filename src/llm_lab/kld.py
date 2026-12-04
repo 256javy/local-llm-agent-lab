@@ -9,7 +9,7 @@ import urllib.request
 import zipfile
 from typing import Any, Callable
 
-from .core import LabError, Settings, compose_command, compose_env, file_sha256, model_path, require_data_mount
+from .core import LabError, Settings, compose_command, compose_env, file_sha256, lora_server_arguments, model_directory, model_path, require_data_mount
 from .native_bench import atomic_json, translate_server_arguments
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
@@ -90,10 +90,11 @@ def execute_kld(
         translated, _ = translate_server_arguments(target["server"].get("arguments", []))
         if gpu_layers is not None:
             translated = [*translated, "-ngl", gpu_layers]
+        directory = f"/models/{model_directory(target)}"
         command = compose_command(
             settings, "run", "--rm", "--no-deps", "--entrypoint", "llama-perplexity", "server",
-            "-m", f"/models/{target['id']}/{path.name}", "-f", container_corpus,
-            "--chunks", str(chunks), *translated, *extra,
+            "-m", f"{directory}/{path.name}", "-f", container_corpus,
+            "--chunks", str(chunks), *translated, *lora_server_arguments(target, directory), *extra,
         )
         completed = runner(command, cwd=settings.repo_dir, env=compose_env(settings, target), text=True, capture_output=True)
         if completed.returncode != 0:

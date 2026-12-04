@@ -20,6 +20,7 @@ from .core import (
     compose_command,
     compose_env,
     control_lock,
+    model_directory,
     data_mount_problem,
     docker_container_running,
     docker_project_running,
@@ -442,8 +443,8 @@ def command_storage(settings: Settings, args: argparse.Namespace) -> None:
         source_root, destination_root = (
             (active_root, archive_root) if args.storage_action == "archive" else (archive_root, active_root)
         )
-        source = source_root / profile["id"]
-        destination = destination_root / profile["id"]
+        source = source_root / model_directory(profile)
+        destination = destination_root / model_directory(profile)
         with control_lock(settings):
             if docker_container_running() or read_state(settings):
                 raise LabError("Detén el perfil activo antes de mover modelos", 1)
@@ -514,6 +515,8 @@ def command_bench(settings: Settings, args: argparse.Namespace) -> None:
     with control_lock(settings):
         if docker_project_running() or read_state(settings):
             raise LabError("Detén el perfil activo antes de ejecutar llama-bench", 1)
+        if profile.get("loraAdapter"):
+            print("Aviso: llama-bench no admite --lora; se mide el modelo base sin el adaptador (loraApplied: false).", file=sys.stderr)
         matrix_path = settings.repo_dir / "benchmarks" / "native-matrix.json"
         output_root = (args.output or settings.repo_dir / "benchmark-results" / "llama-bench").expanduser().resolve()
         manifest = execute_native_bench(

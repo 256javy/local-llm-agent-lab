@@ -8,7 +8,7 @@ import pathlib
 import urllib.request
 from typing import Any, Callable, Iterator
 
-from .core import ARTIFACT_KEYS, LabError, Settings, artifact_files, require_data_mount
+from .core import ARTIFACT_KEYS, LabError, Settings, artifact_files, model_directory, require_data_mount
 
 CHUNK_BYTES = 8 * 1024 * 1024
 
@@ -94,8 +94,10 @@ def download_artifact(directory: pathlib.Path, artifact: dict[str, Any], **kwarg
 
 def download_profile_artifacts(settings: Settings, profile: dict[str, Any], **kwargs: Any) -> list[pathlib.Path]:
     require_data_mount(settings)
-    directory = settings.data_dir / "models" / profile["id"]
-    with profile_download_lock(settings.state_dir / "downloads", profile["id"]):
+    # Profiles that share modelDirectory (same base GGUF, different LoRA) share the lock too.
+    name = model_directory(profile)
+    directory = settings.data_dir / "models" / name
+    with profile_download_lock(settings.state_dir / "downloads", name):
         directory.mkdir(parents=True, exist_ok=True)
         return [
             path

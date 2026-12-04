@@ -23,6 +23,12 @@
     "model": {"$ref": "#/$defs/artifact"},
     "draftModel": {"$ref": "#/$defs/artifact"},
     "multimodalProjector": {"$ref": "#/$defs/artifact"},
+    "loraAdapter": {"$ref": "#/$defs/loraAdapter"},
+    "modelDirectory": {
+      "description": "Subdirectorio de models/ donde se descargan y buscan los artefactos; por defecto, el id. Varios perfiles pueden compartir el mismo GGUF base.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
     "server": {
       "type": "object",
       "required": ["contextSize", "parallel", "arguments"],
@@ -66,6 +72,19 @@
     "status": {"enum": ["stable", "candidate", "experimental"]}
   },
   "$defs": {
+    "loraAdapter": {
+      "description": "Adaptador LoRA GGUF de un solo archivo; llama-server lo recibe con --lora, o con --lora-scaled si declara scale.",
+      "type": "object",
+      "required": ["repository", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[^/]+/[^/]+$"},
+        "file": {"type": "string", "minLength": 1},
+        "revision": {"type": ["string", "null"]},
+        "sha256": {"type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$"},
+        "scale": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
     "artifact": {
       "type": "object",
       "required": ["repository"],
