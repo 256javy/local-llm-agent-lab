@@ -68,11 +68,29 @@
   "$defs": {
     "artifact": {
       "type": "object",
-      "required": ["repository", "file"],
+      "required": ["repository"],
       "additionalProperties": false,
+      "oneOf": [
+        {"required": ["file"], "not": {"required": ["files"]}},
+        {"required": ["files"], "not": {"anyOf": [{"required": ["file"]}, {"required": ["sha256"]}]}}
+      ],
       "properties": {
         "repository": {"type": "string", "pattern": "^[^/]+/[^/]+$"},
         "file": {"type": "string", "minLength": 1},
+        "files": {
+          "description": "GGUF dividido: todas las partes se descargan al mismo directorio y la primera se pasa a llama.cpp.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["file"],
+            "additionalProperties": false,
+            "properties": {
+              "file": {"type": "string", "minLength": 1},
+              "sha256": {"type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$"}
+            }
+          }
+        },
         "revision": {"type": ["string", "null"]},
         "sha256": {"type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$"}
       }

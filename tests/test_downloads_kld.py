@@ -24,7 +24,7 @@ class DownloadTests(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "m.gguf.part").write_bytes(payload[:4])
             artifact = {"repository": "o/r", "file": "sub/m.gguf", "revision": "abc", "sha256": hashlib.sha256(payload).hexdigest()}
-            path = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
+            [path] = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
             self.assertEqual(path.read_bytes(), payload)
             self.assertEqual(calls, [4])
             self.assertFalse((root / "m.gguf.part").exists())
@@ -46,9 +46,33 @@ class DownloadTests(unittest.TestCase):
             destination.write_bytes(b"ok")
 
         with tempfile.TemporaryDirectory() as directory:
-            path = download_artifact(pathlib.Path(directory), {"repository": "o/r", "file": "m.gguf"}, fetch=fetch, log=lambda _: None)
+            [path] = download_artifact(pathlib.Path(directory), {"repository": "o/r", "file": "m.gguf"}, fetch=fetch, log=lambda _: None)
             self.assertEqual(path.read_bytes(), b"ok")
             self.assertEqual(len(attempts), 2)
+
+    def test_split_artifact_downloads_every_part_and_checks_each_sha(self) -> None:
+        parts = {"a-00001-of-00002.gguf": b"first", "a-00002-of-00002.gguf": b"second"}
+        urls: list[str] = []
+
+        def fetch(url: str, destination: pathlib.Path, offset: int) -> None:
+            urls.append(url)
+            destination.write_bytes(parts[url.rsplit("/", 1)[1]])
+
+        artifact = {
+            "repository": "o/r",
+            "revision": "abc",
+            "files": [
+                {"file": f"Q/{name}", "sha256": hashlib.sha256(data).hexdigest()} for name, data in parts.items()
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            paths = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
+            self.assertEqual([path.name for path in paths], list(parts))
+            self.assertEqual(urls, [f"https://huggingface.co/o/r/resolve/abc/Q/{name}" for name in parts])
+            (root / "a-00002-of-00002.gguf").write_bytes(b"corrupt")
+            with self.assertRaisesRegex(LabError, "a-00002-of-00002"):
+                download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
 
     def test_same_profile_lock_is_exclusive(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

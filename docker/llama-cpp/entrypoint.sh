@@ -8,13 +8,25 @@ profile_id="$(jq -r '.id' "${profile_file}")"
 model_dir="/models/${profile_id}"
 mkdir -p "${model_dir}"
 
+# Un artefacto declara `file` + `sha256` o una lista `files` (GGUF dividido).
+# Se descargan todos los archivos al mismo directorio y se imprime la ruta del
+# primero, que es el que recibe llama.cpp; las demás partes las abre solo.
 download_artifact() {
   local selector="$1"
-  local repository file revision checksum destination temporary url
+  local repository revision entries file checksum primary=""
   repository="$(jq -r "${selector}.repository" "${profile_file}")"
-  file="$(jq -r "${selector}.file" "${profile_file}")"
   revision="$(jq -r "${selector}.revision // \"main\"" "${profile_file}")"
-  checksum="$(jq -r "${selector}.sha256 // \"\"" "${profile_file}")"
+  entries="$(jq -r "${selector} | (.files // [{file, sha256}])[] | [.file, (.sha256 // \"\")] | @tsv" "${profile_file}")"
+  while IFS=$'\t' read -r file checksum; do
+    download_file "${repository}" "${revision}" "${file}" "${checksum}"
+    [[ -n "${primary}" ]] || primary="${model_dir}/$(basename "${file}")"
+  done <<< "${entries}"
+  printf '%s\n' "${primary}"
+}
+
+download_file() {
+  local repository="$1" revision="$2" file="$3" checksum="$4"
+  local destination temporary url
   destination="${model_dir}/$(basename "${file}")"
   temporary="${destination}.part"
   url="https://huggingface.co/${repository}/resolve/${revision}/${file}"
@@ -29,7 +41,6 @@ download_artifact() {
     echo "${checksum}  ${destination}" | sha256sum --check --status \
       || { echo "ERROR: checksum inválido para ${destination}" >&2; exit 5; }
   fi
-  printf '%s\n' "${destination}"
 }
 
 model_path="$(download_artifact '.model' | tail -n 1)"

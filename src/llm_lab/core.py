@@ -129,6 +129,56 @@ def is_template_name(value: Any) -> bool:
     return isinstance(value, str) and value.endswith(".jinja") and value == pathlib.PurePath(value).name and not value.startswith(".")
 
 
+ARTIFACT_KEYS = ("model", "draftModel", "multimodalProjector")
+
+
+def artifact_files(artifact: dict[str, Any]) -> list[dict[str, Any]]:
+    """Archivos de un artefacto: `file` único o lista `files` (GGUF divididos); el primero es el que se carga."""
+    if "files" in artifact:
+        return list(artifact["files"])
+    return [{"file": artifact["file"], "sha256": artifact.get("sha256")}]
+
+
+def is_sha256(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdefABCDEF" for char in value)
+
+
+def validate_artifact(artifact: Any, artifact_name: str, source: str) -> list[str]:
+    if not isinstance(artifact, dict):
+        return [f"{source}: {artifact_name} debe ser un objeto"]
+    errors: list[str] = []
+    if not artifact.get("repository") or "/" not in artifact.get("repository", ""):
+        errors.append(f"{source}: {artifact_name}.repository inválido")
+    if "files" in artifact:
+        if "file" in artifact or "sha256" in artifact:
+            errors.append(f"{source}: {artifact_name} usa files o file/sha256, no ambos")
+        files = artifact["files"]
+        if not isinstance(files, list) or not files:
+            return errors + [f"{source}: {artifact_name}.files debe ser una lista no vacía"]
+        names: set[str] = set()
+        for index, entry in enumerate(files):
+            label = f"{artifact_name}.files[{index}]"
+            if not isinstance(entry, dict) or set(entry) - {"file", "sha256"}:
+                errors.append(f"{source}: {label} debe tener solo file y sha256")
+                continue
+            if not isinstance(entry.get("file"), str) or not entry["file"]:
+                errors.append(f"{source}: {label}.file es obligatorio")
+                continue
+            basename = pathlib.PurePath(entry["file"]).name
+            if basename in names:
+                errors.append(f"{source}: {label}.file repite el nombre {basename}")
+            names.add(basename)
+            if entry.get("sha256") is not None and not is_sha256(entry["sha256"]):
+                errors.append(f"{source}: {label}.sha256 inválido")
+        return errors
+    if not artifact.get("file"):
+        errors.append(f"{source}: {artifact_name}.file es obligatorio")
+    checksum = artifact.get("sha256")
+    if checksum and not is_sha256(checksum):
+        errors.append(f"{source}: {artifact_name}.sha256 inválido")
+    return errors
+
+
 def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[str]:
     errors: list[str] = []
     required = {"id", "displayName", "runtime", "model", "server", "requirements", "capabilities", "status"}
@@ -144,17 +194,10 @@ def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[st
             errors.append(f"{source}: runtime.{field} es obligatorio")
     if runtime.get("adapter") != "llama-cpp":
         errors.append(f"{source}: adaptador no soportado: {runtime.get('adapter')}")
-    for artifact_name in ("model", "draftModel", "multimodalProjector"):
+    for artifact_name in ARTIFACT_KEYS:
         artifact = profile.get(artifact_name)
-        if artifact is None:
-            continue
-        if not artifact.get("repository") or "/" not in artifact.get("repository", ""):
-            errors.append(f"{source}: {artifact_name}.repository inválido")
-        if not artifact.get("file"):
-            errors.append(f"{source}: {artifact_name}.file es obligatorio")
-        checksum = artifact.get("sha256")
-        if checksum and (len(checksum) != 64 or any(char not in "0123456789abcdefABCDEF" for char in checksum)):
-            errors.append(f"{source}: {artifact_name}.sha256 inválido")
+        if artifact is not None:
+            errors.extend(validate_artifact(artifact, artifact_name, source))
     server = profile.get("server", {})
     if not isinstance(server.get("contextSize"), int) or server.get("contextSize", 0) < 1024:
         errors.append(f"{source}: server.contextSize inválido")
@@ -194,6 +237,12 @@ def load_profiles(repo_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
     if errors:
         raise LabError("Perfiles inválidos:\n- " + "\n- ".join(errors), 2)
     return profiles
+
+
+def model_path(settings: Settings, profile: dict[str, Any]) -> pathlib.Path:
+    """Ruta en el host del GGUF que se pasa a `-m` (la primera parte si el modelo está dividido)."""
+    primary = artifact_files(profile["model"])[0]["file"]
+    return settings.data_dir / "models" / profile["id"] / pathlib.PurePath(primary).name
 
 
 def get_profile(settings: Settings, profile_id: str) -> dict[str, Any]:

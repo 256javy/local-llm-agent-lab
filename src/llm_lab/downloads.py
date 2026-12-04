@@ -8,15 +8,14 @@ import pathlib
 import urllib.request
 from typing import Any, Callable, Iterator
 
-from .core import LabError, Settings, require_data_mount
+from .core import ARTIFACT_KEYS, LabError, Settings, artifact_files, require_data_mount
 
-ARTIFACT_KEYS = ("model", "draftModel", "multimodalProjector")
 CHUNK_BYTES = 8 * 1024 * 1024
 
 
-def artifact_url(artifact: dict[str, Any]) -> str:
+def artifact_url(artifact: dict[str, Any], file: str | None = None) -> str:
     revision = artifact.get("revision") or "main"
-    return f"https://huggingface.co/{artifact['repository']}/resolve/{revision}/{artifact['file']}"
+    return f"https://huggingface.co/{artifact['repository']}/resolve/{revision}/{file or artifact['file']}"
 
 
 def sha256_of(path: pathlib.Path) -> str:
@@ -58,32 +57,39 @@ def http_fetch(url: str, destination: pathlib.Path, offset: int) -> None:
                 handle.write(block)
 
 
-def download_artifact(
+def download_file(
     directory: pathlib.Path,
     artifact: dict[str, Any],
+    entry: dict[str, Any],
     *,
     fetch: Callable[[str, pathlib.Path, int], None] = http_fetch,
     log: Callable[[str], None] = print,
     attempts: int = 5,
 ) -> pathlib.Path:
-    destination = directory / pathlib.Path(artifact["file"]).name
+    file = entry["file"]
+    destination = directory / pathlib.Path(file).name
     if not destination.is_file():
         partial = destination.with_name(destination.name + ".part")
-        url = artifact_url(artifact)
-        log(f"Descargando {artifact['repository']}/{artifact['file']} ({artifact.get('revision') or 'main'})...")
+        url = artifact_url(artifact, file)
+        log(f"Descargando {artifact['repository']}/{file} ({artifact.get('revision') or 'main'})...")
         for attempt in range(1, attempts + 1):
             try:
                 fetch(url, partial, partial.stat().st_size if partial.exists() else 0)
                 break
             except OSError as exc:
                 if attempt == attempts:
-                    raise LabError(f"Falló la descarga de {artifact['file']}: {exc}", 1) from exc
-                log(f"Reintentando {artifact['file']} ({attempt}/{attempts - 1}): {exc}")
+                    raise LabError(f"Falló la descarga de {file}: {exc}", 1) from exc
+                log(f"Reintentando {file} ({attempt}/{attempts - 1}): {exc}")
         partial.replace(destination)
-    checksum = artifact.get("sha256")
+    checksum = entry.get("sha256")
     if checksum and sha256_of(destination) != checksum:
         raise LabError(f"Checksum inválido para {destination}", 5)
     return destination
+
+
+def download_artifact(directory: pathlib.Path, artifact: dict[str, Any], **kwargs: Any) -> list[pathlib.Path]:
+    """Descarga todos los archivos del artefacto en el mismo directorio; el primero es el que se carga."""
+    return [download_file(directory, artifact, entry, **kwargs) for entry in artifact_files(artifact)]
 
 
 def download_profile_artifacts(settings: Settings, profile: dict[str, Any], **kwargs: Any) -> list[pathlib.Path]:
@@ -92,7 +98,8 @@ def download_profile_artifacts(settings: Settings, profile: dict[str, Any], **kw
     with profile_download_lock(settings.state_dir / "downloads", profile["id"]):
         directory.mkdir(parents=True, exist_ok=True)
         return [
-            download_artifact(directory, profile[key], **kwargs)
+            path
             for key in ARTIFACT_KEYS
             if profile.get(key)
+            for path in download_artifact(directory, profile[key], **kwargs)
         ]

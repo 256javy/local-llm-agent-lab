@@ -29,6 +29,19 @@ pub struct RuntimeSpec {
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactSpec {
     pub repository: String,
+    /// Archivo único; alternativa a `files`.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// GGUF dividido: todas las partes; la primera es la que se carga.
+    #[serde(default)]
+    pub files: Option<Vec<ArtifactFile>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArtifactFile {
+    #[serde(default)]
     pub file: String,
     #[serde(default)]
     pub sha256: Option<String>,
@@ -173,10 +186,29 @@ fn validate_artifact(artifact: &ArtifactSpec, label: &str, errors: &mut Vec<Stri
     if artifact.repository.is_empty() || !artifact.repository.contains('/') {
         errors.push(format!("{label}.repository inválido"));
     }
-    if artifact.file.is_empty() {
+    if let Some(ref files) = artifact.files {
+        if artifact.file.is_some() || artifact.sha256.is_some() {
+            errors.push(format!("{label} usa files o file/sha256, no ambos"));
+        }
+        if files.is_empty() {
+            errors.push(format!("{label}.files debe ser una lista no vacía"));
+        }
+        for (index, entry) in files.iter().enumerate() {
+            if entry.file.is_empty() {
+                errors.push(format!("{label}.files[{index}].file es obligatorio"));
+            }
+            validate_sha(entry.sha256.as_deref(), &format!("{label}.files[{index}]"), errors);
+        }
+        return;
+    }
+    if artifact.file.as_deref().unwrap_or_default().is_empty() {
         errors.push(format!("{label}.file es obligatorio"));
     }
-    if let Some(ref sha) = artifact.sha256 {
+    validate_sha(artifact.sha256.as_deref(), label, errors);
+}
+
+fn validate_sha(sha: Option<&str>, label: &str, errors: &mut Vec<String>) {
+    if let Some(sha) = sha {
         if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
             errors.push(format!("{label}.sha256 inválido"));
         }

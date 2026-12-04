@@ -9,7 +9,7 @@ import urllib.request
 import zipfile
 from typing import Any, Callable
 
-from .core import LabError, Settings, compose_command, compose_env, file_sha256, require_data_mount
+from .core import LabError, Settings, compose_command, compose_env, file_sha256, model_path, require_data_mount
 from .native_bench import atomic_json, translate_server_arguments
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
@@ -58,7 +58,7 @@ def ensure_corpus(settings: Settings, fetch: Callable[[str], bytes] | None = Non
 
 
 def model_file(settings: Settings, profile: dict[str, Any]) -> pathlib.Path:
-    path = settings.data_dir / "models" / profile["id"] / pathlib.Path(profile["model"]["file"]).name
+    path = model_path(settings, profile)
     if not path.is_file():
         raise LabError(f"Falta el GGUF de {profile['id']}; ejecuta `llm-lab pull {profile['id']}`", 1)
     return path

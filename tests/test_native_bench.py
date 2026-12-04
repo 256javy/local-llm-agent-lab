@@ -31,6 +31,16 @@ class MatrixTests(unittest.TestCase):
         translated, _ = translate_server_arguments(["--load-mode", "mmap", "-ngl", "99"])
         self.assertEqual(translated, ["--load-mode", "mmap", "-ngl", "99"])
 
+    def test_server_translation_keeps_moe_offload(self) -> None:
+        translated, ignored = translate_server_arguments([
+            "-ot", "per_layer_token_embd=CPU", "--n-cpu-moe", "14", "--lazy-mode", "on", "--override-tensor", "blk\\.2[0-3]\\.ffn_.*_exps\\.=CPU",
+        ])
+        # A single -ot with ";" so llama-bench runs one variant with every override.
+        self.assertEqual(translated, [
+            "-ncmoe", "14", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU;blk\\.2[0-3]\\.ffn_.*_exps\\.=CPU",
+        ])
+        self.assertEqual(ignored, [])
+
     def test_invalid_raw_is_rejected(self) -> None:
         with self.assertRaisesRegex(LabError, "JSON válido"):
             parse_llama_bench_json("not-json", "pp512")
