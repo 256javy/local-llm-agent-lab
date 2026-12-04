@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
-from llm_lab.core import LabError
-from llm_lab.downloads import download_artifact, profile_download_lock
+from llm_lab.core import LabError, load_settings
+from llm_lab.downloads import download_artifact, download_profile_artifacts, profile_download_lock
 from llm_lab.kld import parse_kld_output
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class DownloadTests(unittest.TestCase):
@@ -24,7 +29,7 @@ class DownloadTests(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "m.gguf.part").write_bytes(payload[:4])
             artifact = {"repository": "o/r", "file": "sub/m.gguf", "revision": "abc", "sha256": hashlib.sha256(payload).hexdigest()}
-            path = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
+            [path] = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
             self.assertEqual(path.read_bytes(), payload)
             self.assertEqual(calls, [4])
             self.assertFalse((root / "m.gguf.part").exists())
@@ -46,9 +51,61 @@ class DownloadTests(unittest.TestCase):
             destination.write_bytes(b"ok")
 
         with tempfile.TemporaryDirectory() as directory:
-            path = download_artifact(pathlib.Path(directory), {"repository": "o/r", "file": "m.gguf"}, fetch=fetch, log=lambda _: None)
+            [path] = download_artifact(pathlib.Path(directory), {"repository": "o/r", "file": "m.gguf"}, fetch=fetch, log=lambda _: None)
             self.assertEqual(path.read_bytes(), b"ok")
             self.assertEqual(len(attempts), 2)
+
+    def test_split_artifact_downloads_every_part_and_checks_each_sha(self) -> None:
+        parts = {"a-00001-of-00002.gguf": b"first", "a-00002-of-00002.gguf": b"second"}
+        urls: list[str] = []
+
+        def fetch(url: str, destination: pathlib.Path, offset: int) -> None:
+            urls.append(url)
+            destination.write_bytes(parts[url.rsplit("/", 1)[1]])
+
+        artifact = {
+            "repository": "o/r",
+            "revision": "abc",
+            "files": [
+                {"file": f"Q/{name}", "sha256": hashlib.sha256(data).hexdigest()} for name, data in parts.items()
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            paths = download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
+            self.assertEqual([path.name for path in paths], list(parts))
+            self.assertEqual(urls, [f"https://huggingface.co/o/r/resolve/abc/Q/{name}" for name in parts])
+            (root / "a-00002-of-00002.gguf").write_bytes(b"corrupt")
+            with self.assertRaisesRegex(LabError, "a-00002-of-00002"):
+                download_artifact(root, artifact, fetch=fetch, log=lambda _: None)
+
+    def test_lora_profile_downloads_adapter_next_to_shared_base(self) -> None:
+        payloads = {"base.gguf": b"base", "lora.gguf": b"lora"}
+        fetched: list[str] = []
+
+        def fetch(url: str, destination: pathlib.Path, offset: int) -> None:
+            fetched.append(url)
+            destination.write_bytes(payloads[url.rsplit("/", 1)[1]])
+
+        profile = {
+            "id": "with-lora",
+            "modelDirectory": "base-profile",
+            "model": {"repository": "o/base", "file": "base.gguf", "sha256": hashlib.sha256(b"base").hexdigest()},
+            "loraAdapter": {"repository": "o/lora", "file": "lora.gguf", "revision": "r1", "scale": 0.5,
+                            "sha256": hashlib.sha256(b"lora").hexdigest()},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            settings = load_settings(ROOT)
+            settings = settings.__class__(**{**settings.__dict__, "data_dir": root / "data", "data_mount": None})
+            shared = settings.data_dir / "models" / "base-profile"
+            shared.mkdir(parents=True)
+            (shared / "base.gguf").write_bytes(b"base")
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")}):
+                paths = download_profile_artifacts(settings, profile, fetch=fetch, log=lambda _: None)
+            self.assertEqual(paths, [shared / "base.gguf", shared / "lora.gguf"])
+            self.assertEqual(fetched, ["https://huggingface.co/o/lora/resolve/r1/lora.gguf"])
+            self.assertFalse((settings.data_dir / "models" / "with-lora").exists())
 
     def test_same_profile_lock_is_exclusive(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

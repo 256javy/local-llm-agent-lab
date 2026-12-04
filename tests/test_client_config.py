@@ -33,6 +33,10 @@ class PiClientConfigTests(unittest.TestCase):
             self.assertLessEqual(model["maxTokens"], profile["server"]["contextSize"] // 4)
             if profile["capabilities"]["reasoning"] is True:
                 self.assertEqual(model["compat"]["thinkingTokenBudgetField"], "thinking_budget_tokens")
+                if "thinkingToggleKwarg" not in profile.get("chatTemplate", {}):
+                    # Inkling 2: su plantilla usa reasoning_effort y no se puede apagar con un booleano.
+                    self.assertNotIn("chatTemplateKwargs", model["compat"])
+                    continue
                 self.assertEqual(model["compat"]["thinkingFormat"], "chat-template")
                 self.assertEqual(model["compat"]["chatTemplateKwargs"], {"enable_thinking": {"$var": "thinking.enabled"}})
 

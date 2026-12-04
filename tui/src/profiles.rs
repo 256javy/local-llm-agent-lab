@@ -29,6 +29,32 @@ pub struct RuntimeSpec {
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactSpec {
     pub repository: String,
+    /// Archivo único; alternativa a `files`.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// GGUF dividido: todas las partes; la primera es la que se carga.
+    #[serde(default)]
+    pub files: Option<Vec<ArtifactFile>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoraSpec {
+    pub repository: String,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub files: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArtifactFile {
+    #[serde(default)]
     pub file: String,
     #[serde(default)]
     pub sha256: Option<String>,
@@ -60,6 +86,12 @@ pub struct Profile {
     pub draft_model: Option<ArtifactSpec>,
     #[serde(default)]
     pub multimodal_projector: Option<ArtifactSpec>,
+    /// Adaptador LoRA de un solo archivo (`--lora`/`--lora-scaled`).
+    #[serde(default)]
+    pub lora_adapter: Option<LoraSpec>,
+    /// Subdirectorio de `models/` compartido con otro perfil; por defecto el id.
+    #[serde(default)]
+    pub model_directory: Option<String>,
     pub server: ServerSpec,
     pub requirements: Requirements,
     pub status: String,
@@ -157,6 +189,33 @@ fn validate(profile: &Profile) -> Result<(), Vec<String>> {
     if let Some(ref projector) = profile.multimodal_projector {
         validate_artifact(projector, "multimodalProjector", &mut errors);
     }
+    if let Some(ref lora) = profile.lora_adapter {
+        if lora.repository.is_empty() || !lora.repository.contains('/') {
+            errors.push("loraAdapter.repository inválido".to_string());
+        }
+        if lora.files.is_some() {
+            errors.push("loraAdapter usa file, no files".to_string());
+        }
+        if lora.file.is_empty() {
+            errors.push("loraAdapter.file es obligatorio".to_string());
+        }
+        validate_sha(lora.sha256.as_deref(), "loraAdapter", &mut errors);
+        if lora.scale.is_some_and(|scale| scale <= 0.0) {
+            errors.push("loraAdapter.scale debe ser un número mayor que cero".to_string());
+        }
+    }
+    if let Some(ref directory) = profile.model_directory {
+        let valid = directory
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && directory
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+        if !valid {
+            errors.push("modelDirectory debe ser un nombre de directorio como un id de perfil".to_string());
+        }
+    }
     if profile.server.context_size < 1024 {
         errors.push("server.contextSize inválido".to_string());
     }
@@ -173,10 +232,29 @@ fn validate_artifact(artifact: &ArtifactSpec, label: &str, errors: &mut Vec<Stri
     if artifact.repository.is_empty() || !artifact.repository.contains('/') {
         errors.push(format!("{label}.repository inválido"));
     }
-    if artifact.file.is_empty() {
+    if let Some(ref files) = artifact.files {
+        if artifact.file.is_some() || artifact.sha256.is_some() {
+            errors.push(format!("{label} usa files o file/sha256, no ambos"));
+        }
+        if files.is_empty() {
+            errors.push(format!("{label}.files debe ser una lista no vacía"));
+        }
+        for (index, entry) in files.iter().enumerate() {
+            if entry.file.is_empty() {
+                errors.push(format!("{label}.files[{index}].file es obligatorio"));
+            }
+            validate_sha(entry.sha256.as_deref(), &format!("{label}.files[{index}]"), errors);
+        }
+        return;
+    }
+    if artifact.file.as_deref().unwrap_or_default().is_empty() {
         errors.push(format!("{label}.file es obligatorio"));
     }
-    if let Some(ref sha) = artifact.sha256 {
+    validate_sha(artifact.sha256.as_deref(), label, errors);
+}
+
+fn validate_sha(sha: Option<&str>, label: &str, errors: &mut Vec<String>) {
+    if let Some(sha) = sha {
         if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
             errors.push(format!("{label}.sha256 inválido"));
         }

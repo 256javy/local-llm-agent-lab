@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from llm_lab.core import LabError, wait_for_health, compose_env, data_mount_problem, require_data_mount, docker_project_running, http_json, load_profiles, load_settings, parse_env_file, port_available, validate_profile
+from llm_lab.core import LabError, artifact_files, lora_server_arguments, model_directory, model_path, wait_for_health, compose_env, data_mount_problem, require_data_mount, docker_project_running, http_json, load_profiles, load_settings, parse_env_file, port_available, validate_profile
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -80,12 +80,12 @@ class HealthTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     def test_repository_profiles_are_valid(self) -> None:
         profiles = load_profiles(ROOT)
-        self.assertEqual(set(profiles), {"gemma-4-12b-q6kxl-mtp", "gemma-4-12b-q80-mtp", "gemma-4-12b-qat-mtp", "gemma-4-26b-a4b-iq4xs-mtp", "gemma-4-26b-a4b-q3kxl-mtp", "gemma-4-26b-a4b-qat-mtp", "gemma-4-31b-iq3xxs-mtp", "gemma-4-e4b-q80-mtp", "gemma-4-e4b-qat-mtp", "qwen-3.8-27b-iq3s-mtp", "qwen-3.8-27b-iq3xxs-mtp", "qwen-3.8-27b-iq4xs-mtp", "qwen-3.8-27b-q3kxl-mtp"})
+        self.assertEqual(set(profiles), {"gemma-4-12b-q6kxl-mtp", "gemma-4-12b-q80-mtp", "gemma-4-12b-qat-mtp", "gemma-4-26b-a4b-iq4xs-mtp", "gemma-4-26b-a4b-q3kxl-mtp", "gemma-4-26b-a4b-qat-mtp", "gemma-4-31b-iq3xxs-mtp", "gemma-4-e4b-q80-mtp", "gemma-4-e4b-qat-mtp", "inkling-2-mini-iq3xxs", "inkling-2-mini-q3kxl", "inkling-2-mini-pi-preview-q3kxl", "inkling-2-mini-pi-q3kxl", "qwen-4-35b-a3b-iq3xxs-mtp", "qwen-3.8-27b-iq3s-mtp", "qwen-3.8-27b-iq3xxs-mtp", "qwen-3.8-27b-iq4xs-mtp", "qwen-3.8-27b-q3kxl-mtp"})
 
     def test_repository_profiles_pin_llama_cpp_for_sm120(self) -> None:
         profiles = load_profiles(ROOT)
         revisions = {profile["runtime"]["revision"] for profile in profiles.values()}
-        self.assertEqual(revisions, {"ff5a23376725e5a889fa0bfb987b7541dc304da0"})
+        self.assertEqual(revisions, {"74e7f44650e264c311e777cd894e24f9847dc050"})
         cmake_args = {tuple(profile["runtime"]["cmakeArgs"]) for profile in profiles.values()}
         self.assertEqual(len(cmake_args), 1)
         for profile in profiles.values():
@@ -104,6 +104,78 @@ class ProfileTests(unittest.TestCase):
         errors = validate_profile({"id": "broken"})
         self.assertTrue(errors)
         self.assertIn("faltan campos", errors[0])
+
+    def test_split_model_files_are_validated(self) -> None:
+        source = json.loads((ROOT / "config/profiles/gemma-4-12b-qat-mtp.json").read_text(encoding="utf-8"))
+        sha = "a" * 64
+        source["model"] = {
+            "repository": "o/r",
+            "revision": "abc",
+            "files": [{"file": "Q/m-00001-of-00002.gguf", "sha256": sha}, {"file": "Q/m-00002-of-00002.gguf", "sha256": sha}],
+        }
+        self.assertEqual(validate_profile(source), [])
+        self.assertEqual(artifact_files(source["model"])[0]["file"], "Q/m-00001-of-00002.gguf")
+        settings = load_settings(ROOT)
+        self.assertEqual(model_path(settings, source).name, "m-00001-of-00002.gguf")
+
+        cases = {
+            "no ambos": {**source["model"], "file": "x.gguf"},
+            "lista no vacía": {**source["model"], "files": []},
+            "files[1].sha256 inválido": {**source["model"], "files": [{"file": "a.gguf"}, {"file": "b.gguf", "sha256": "zz"}]},
+            "repite el nombre": {**source["model"], "files": [{"file": "A/m.gguf"}, {"file": "B/m.gguf"}]},
+            "solo file y sha256": {**source["model"], "files": [{"file": "a.gguf", "url": "x"}]},
+        }
+        for message, artifact in cases.items():
+            with self.subTest(message):
+                errors = validate_profile({**source, "model": artifact})
+                self.assertTrue(any(message in error for error in errors), errors)
+
+    def test_single_file_artifact_is_still_supported(self) -> None:
+        source = json.loads((ROOT / "config/profiles/gemma-4-12b-qat-mtp.json").read_text(encoding="utf-8"))
+        self.assertEqual(artifact_files(source["draftModel"]), [{"file": source["draftModel"]["file"], "sha256": source["draftModel"]["sha256"]}])
+        self.assertIn("draftModel.file es obligatorio", validate_profile({**source, "draftModel": {"repository": "o/r"}})[0])
+
+    def test_lora_profiles_share_the_base_gguf(self) -> None:
+        profiles = load_profiles(ROOT)
+        base = profiles["inkling-2-mini-q3kxl"]
+        settings = load_settings(ROOT)
+        for profile_id in ("inkling-2-mini-pi-preview-q3kxl", "inkling-2-mini-pi-q3kxl"):
+            with self.subTest(profile_id):
+                profile = profiles[profile_id]
+                self.assertEqual(profile["model"], base["model"])
+                self.assertEqual(model_directory(profile), base["id"])
+                self.assertEqual(model_path(settings, profile), model_path(settings, base))
+                self.assertTrue(profile["loraAdapter"]["sha256"])
+                self.assertEqual(lora_server_arguments(profile, "/models/x"), ["--lora", f"/models/x/{profile['loraAdapter']['file']}"])
+        self.assertEqual(model_directory(base), base["id"])
+        self.assertEqual(lora_server_arguments(base, "/models/x"), [])
+
+    def test_lora_adapter_is_validated(self) -> None:
+        source = json.loads((ROOT / "config/profiles/inkling-2-mini-pi-q3kxl.json").read_text(encoding="utf-8"))
+        scaled = {**source, "loraAdapter": {**source["loraAdapter"], "scale": 0.5}}
+        self.assertEqual(validate_profile(scaled), [])
+        self.assertEqual(lora_server_arguments(scaled, "/m")[0], "--lora-scaled")
+        self.assertTrue(lora_server_arguments(scaled, "/m")[1].endswith(".gguf:0.5"))
+        lora = source["loraAdapter"]
+        cases = {
+            "loraAdapter.scale": {**lora, "scale": 0},
+            "loraAdapter.sha256 inválido": {**lora, "sha256": "zz"},
+            "loraAdapter usa file, no files": {"repository": lora["repository"], "files": [{"file": "a.gguf"}]},
+            "loraAdapter.file es obligatorio": {"repository": lora["repository"]},
+        }
+        for message, adapter in cases.items():
+            with self.subTest(message):
+                errors = validate_profile({**source, "loraAdapter": adapter})
+                self.assertTrue(any(message in error for error in errors), errors)
+        self.assertTrue(any("loraAdapter.scale" in e for e in validate_profile({**source, "loraAdapter": {**lora, "scale": True}})))
+        duplicated = {**source, "server": {**source["server"], "arguments": [*source["server"]["arguments"], "--lora", "x.gguf"]}}
+        self.assertTrue(any("--lora" in error for error in validate_profile(duplicated)))
+
+    def test_model_directory_is_validated(self) -> None:
+        source = json.loads((ROOT / "config/profiles/inkling-2-mini-pi-q3kxl.json").read_text(encoding="utf-8"))
+        for directory in ("../escape", "a/b", "", "Upper"):
+            with self.subTest(directory):
+                self.assertTrue(any("modelDirectory" in error for error in validate_profile({**source, "modelDirectory": directory})))
 
     def test_duplicate_profile_ids_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

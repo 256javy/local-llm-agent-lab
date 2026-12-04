@@ -24,6 +24,17 @@ fn load_repository_profiles() {
 }
 
 #[test]
+fn lora_profiles_parse_adapter_and_shared_directory() {
+    let repo = repo_dir();
+    let settings = llm_lab_tui::config::load(repo).expect("settings");
+    let profile = llm_lab_tui::profiles::get(&settings, "inkling-2-mini-pi-q3kxl").expect("lora profile");
+    let lora = profile.lora_adapter.expect("loraAdapter");
+    assert_eq!(lora.file, "Inkling-2-Mini-pi-adapted-lora-F16.gguf");
+    assert!(lora.sha256.is_some());
+    assert_eq!(profile.model_directory.as_deref(), Some("inkling-2-mini-q3kxl"));
+}
+
+#[test]
 fn qwen_profile_preserves_cuda_architecture() {
     let repo = repo_dir();
     let settings = llm_lab_tui::config::load(repo).expect("settings");

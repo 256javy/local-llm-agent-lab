@@ -1,0 +1,85 @@
+{
+  "id": "qwen-4-35b-a3b-iq3xxs-mtp",
+  "displayName": "Qwen4 35B-A3B IQ3_XXS + MTP",
+  "description": "Qwen4 35B-A3B MoE (3B activos), Unsloth UD-IQ3_XXS en dos partes: la primera trae el modelo y el MTP integrado; la segunda, la tabla engram/PLE IQ4_NL (20B valores), que se carga entera en RAM (--load-mode none; con mmap o lectura diferida desde el HDD el decode cae a 0,4–5 t/s). Los expertos de 8 capas corren en CPU (--n-cpu-moe 8) para entrar en 16 GB con 64K de contexto; el contenedor usa ~14 GB de RAM. Solo texto.",
+  "runtime": {
+    "adapter": "llama-cpp",
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "revision": "74e7f44650e264c311e777cd894e24f9847dc050",
+    "cmakeArgs": [
+      "-DGGML_CUDA=ON",
+      "-DGGML_NATIVE=OFF",
+      "-DBUILD_SHARED_LIBS=OFF",
+      "-DCMAKE_CUDA_ARCHITECTURES=120"
+    ]
+  },
+  "model": {
+    "repository": "unsloth/Qwen4-35B-A3B-GGUF",
+    "revision": "742bc191ff171a5678cc369d5d82436612426e23",
+    "files": [
+      {
+        "file": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+        "sha256": "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb"
+      },
+      {
+        "file": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf",
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+      }
+    ]
+  },
+  "server": {
+    "contextSize": 65536,
+    "parallel": 1,
+    "arguments": [
+      "-ngl",
+      "99",
+      "-fa",
+      "on",
+      "-ctk",
+      "q8_0",
+      "-ctv",
+      "q8_0",
+      "-ot",
+      "per_layer_token_embd=CPU",
+      "--n-cpu-moe",
+      "8",
+      "--load-mode",
+      "none",
+      "--lazy-mode",
+      "off",
+      "--spec-type",
+      "draft-mtp",
+      "--spec-draft-n-max",
+      "1",
+      "--jinja",
+      "--temp",
+      "1.0",
+      "--top-p",
+      "0.95",
+      "--top-k",
+      "20",
+      "--min-p",
+      "0",
+      "--reasoning-budget",
+      "4096",
+      "--reasoning-budget-message",
+      "Enough thinking. I will act now with the information I have."
+    ]
+  },
+  "chatTemplate": {
+    "thinkingToggleKwarg": "enable_thinking"
+  },
+  "requirements": {
+    "minimumVramGiB": 12,
+    "recommendedVramGiB": 16
+  },
+  "capabilities": {
+    "chatCompletions": true,
+    "responses": "verify",
+    "toolCalling": "verify",
+    "reasoning": true,
+    "vision": false,
+    "audio": false
+  },
+  "status": "experimental"
+}

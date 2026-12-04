@@ -1,0 +1,71 @@
+{
+  "id": "inkling-2-mini-pi-preview-q3kxl",
+  "displayName": "Inkling 2 Mini Q3_K_XL + LoRA Pi preview (effort none)",
+  "description": "inkling-2-mini-q3kxl con el LoRA preview de harness-hub (RL dentro de Pi, r=32 sobre q/k/v/o, no oficial de Thinking Machines), entrenado y evaluado con reasoning_effort none en BF16/Q8_0, no sobre Q3. Comparte el GGUF base con inkling-2-mini-q3kxl (modelDirectory). Solo texto.",
+  "runtime": {
+    "adapter": "llama-cpp",
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "revision": "74e7f44650e264c311e777cd894e24f9847dc050",
+    "cmakeArgs": [
+      "-DGGML_CUDA=ON",
+      "-DGGML_NATIVE=OFF",
+      "-DBUILD_SHARED_LIBS=OFF",
+      "-DCMAKE_CUDA_ARCHITECTURES=120"
+    ]
+  },
+  "modelDirectory": "inkling-2-mini-q3kxl",
+  "model": {
+    "repository": "unsloth/Inkling-2-Mini-GGUF",
+    "file": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+    "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+    "sha256": "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"
+  },
+  "loraAdapter": {
+    "repository": "harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF",
+    "file": "Inkling-2-Mini-pi-lora-F16.gguf",
+    "revision": "d093822878a4e1bd5035312b41b2397cbfb5de9f",
+    "sha256": "bb3e30858e1647d796bf5df179d009d6c6ce0070f705fc27b0f30487fbafa873"
+  },
+  "server": {
+    "contextSize": 32768,
+    "parallel": 1,
+    "arguments": [
+      "-ngl",
+      "99",
+      "-fa",
+      "on",
+      "-ctk",
+      "q8_0",
+      "-ctv",
+      "q8_0",
+      "--jinja",
+      "--chat-template-kwargs",
+      "{\"reasoning_effort\": \"none\"}",
+      "--temp",
+      "1.0",
+      "--top-p",
+      "1.0",
+      "--top-k",
+      "0",
+      "--min-p",
+      "0",
+      "--reasoning-budget",
+      "4096",
+      "--reasoning-budget-message",
+      "Enough thinking. I will act now with the information I have."
+    ]
+  },
+  "requirements": {
+    "minimumVramGiB": 14,
+    "recommendedVramGiB": 16
+  },
+  "capabilities": {
+    "chatCompletions": true,
+    "responses": "verify",
+    "toolCalling": "verify",
+    "reasoning": true,
+    "vision": false,
+    "audio": false
+  },
+  "status": "experimental"
+}

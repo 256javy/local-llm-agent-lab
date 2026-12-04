@@ -7,7 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .core import LabError, Settings, compose_command, compose_env, file_sha256, require_data_mount
+from .core import LabError, Settings, compose_command, compose_env, file_sha256, model_directory, require_data_mount
+from .core import model_path as profile_model_path
 
 
 @dataclass(frozen=True)
@@ -55,13 +56,24 @@ def translate_server_arguments(arguments: list[str]) -> tuple[list[str], list[st
         "-sm": "-sm", "--split-mode": "-sm",
         "-mg": "-mg", "--main-gpu": "-mg",
         "-lm": "--load-mode", "--load-mode": "--load-mode",
+        # MoE/PLE offload: without them llama-bench would try to put the whole model in VRAM.
+        "-ncmoe": "-ncmoe", "--n-cpu-moe": "-ncmoe",
+        "-lzm": "--lazy-mode", "--lazy-mode": "--lazy-mode",
     }
     translated: list[str] = []
     ignored: list[str] = []
+    # llama-server accumulates -ot flags and splits overrides by ","; llama-bench treats each -ot
+    # (and each ",") as a separate variant and joins overrides of one variant with ";".
+    overrides: list[str] = []
     index = 0
     while index < len(arguments):
         argument = arguments[index]
-        if argument in value_options:
+        if argument in ("-ot", "--override-tensor"):
+            if index + 1 >= len(arguments):
+                raise LabError(f"Falta valor para {argument} en el perfil", 2)
+            overrides.extend(part for part in arguments[index + 1].split(",") if part)
+            index += 2
+        elif argument in value_options:
             if index + 1 >= len(arguments):
                 raise LabError(f"Falta valor para {argument} en el perfil", 2)
             translated.extend([value_options[argument], arguments[index + 1]])
@@ -76,6 +88,8 @@ def translate_server_arguments(arguments: list[str]) -> tuple[list[str], list[st
                 index += 2
             else:
                 index += 1
+    if overrides:
+        translated.extend(["-ot", ";".join(overrides)])
     return translated, ignored
 
 
@@ -126,7 +140,7 @@ def execute_native_bench(
     if effective_repetitions < 1:
         raise LabError("--repetitions debe ser mayor que cero", 2)
     require_data_mount(settings)
-    model_path = settings.data_dir / "models" / profile["id"] / pathlib.Path(profile["model"]["file"]).name
+    model_path = profile_model_path(settings, profile)
     if not model_path.is_file():
         raise LabError(f"Falta el GGUF de {profile['id']}; ejecuta `llm-lab pull {profile['id']}`", 1)
 
@@ -144,7 +158,7 @@ def execute_native_bench(
         else:
             command = compose_command(
                 settings, "run", "--rm", "--no-deps", "--entrypoint", "llama-bench", "server",
-                "-m", f"/models/{profile['id']}/{model_path.name}", "-o", "json",
+                "-m", f"/models/{model_directory(profile)}/{model_path.name}", "-o", "json",
                 "-r", str(effective_repetitions), "-p", str(test.prompt_tokens),
                 "-n", str(test.generation_tokens), "-d", str(test.depth), *translated,
             )
@@ -170,6 +184,8 @@ def execute_native_bench(
         "translatedArguments": translated,
         "ignoredServerArguments": ignored,
         "mtpMeasured": False,
+        # llama-bench has no --lora: a profile with loraAdapter is measured on the bare base model.
+        "loraApplied": False if profile.get("loraAdapter") else None,
         "tests": results,
     }
     manifest_path = run_dir / "manifest.json"

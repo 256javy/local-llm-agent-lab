@@ -1,0 +1,62 @@
+{
+  "id": "inkling-2-mini-iq3xxs",
+  "displayName": "Inkling 2 Mini IQ3_XXS",
+  "description": "Inkling 2 Mini (Thinking Machines), MoE en bucle de 26,4B totales y 3,4B activos (capas 6-17 tres veces), Unsloth UD-IQ3_XXS con layout mainline inkling2_loop. Todo en GPU, sin speculative decoding. Solo texto.",
+  "runtime": {
+    "adapter": "llama-cpp",
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "revision": "74e7f44650e264c311e777cd894e24f9847dc050",
+    "cmakeArgs": [
+      "-DGGML_CUDA=ON",
+      "-DGGML_NATIVE=OFF",
+      "-DBUILD_SHARED_LIBS=OFF",
+      "-DCMAKE_CUDA_ARCHITECTURES=120"
+    ]
+  },
+  "model": {
+    "repository": "unsloth/Inkling-2-Mini-GGUF",
+    "file": "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+    "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+    "sha256": "fd9ccedae17c1bb89744612fbb46730b5275f2a342133d0419776bd1ae311657"
+  },
+  "server": {
+    "contextSize": 32768,
+    "parallel": 1,
+    "arguments": [
+      "-ngl",
+      "99",
+      "-fa",
+      "on",
+      "-ctk",
+      "q8_0",
+      "-ctv",
+      "q8_0",
+      "--jinja",
+      "--temp",
+      "1.0",
+      "--top-p",
+      "1.0",
+      "--top-k",
+      "0",
+      "--min-p",
+      "0",
+      "--reasoning-budget",
+      "4096",
+      "--reasoning-budget-message",
+      "Enough thinking. I will act now with the information I have."
+    ]
+  },
+  "requirements": {
+    "minimumVramGiB": 14,
+    "recommendedVramGiB": 16
+  },
+  "capabilities": {
+    "chatCompletions": true,
+    "responses": "verify",
+    "toolCalling": "verify",
+    "reasoning": true,
+    "vision": false,
+    "audio": false
+  },
+  "status": "experimental"
+}

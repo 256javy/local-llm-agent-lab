@@ -23,9 +23,9 @@ Estado confirmado al 2026-08-31:
   contienen el upgrade CUDA 13, la promoción de la TUI Rust, `llama-bench`
   nativo y la base inmutable del store de trazas, respectivamente. El PR #3
   documentó el roadmap que conecta benchmarks y trazas.
-- CUDA 13.0.3 y llama.cpp master `ff5a233` (post v0.7.0; I-17) están validados en la RTX 5060 Ti con Gemma
-  12B, Qwen 3.6 y Qwen 3.8. Gemma 26B es el único perfil cuyo GGUF no está
-  descargado.
+- CUDA 13.0.3 y llama.cpp master `74e7f44` (I-19; antes `ff5a233`, I-17) están validados en la
+  RTX 5060 Ti con Gemma 12B y Qwen 3.8; Inkling 2 Mini (también con el LoRA de Pi) y
+  Qwen4 35B-A3B (en pausa) son perfiles experimentales. Gemma 26B es el único perfil cuyo GGUF no está descargado.
 - Los modelos activos viven en `LLM_LAB_DATA_DIR`; el archivo frío configurable
   usa `LLM_LAB_ARCHIVE_DIR` y no restaura modelos automáticamente.
 - La validación rápida canónica es:
@@ -449,6 +449,154 @@ Investigación del 2026-10-18 (fuentes en la sesión; hay datos sin verificar):
 - [ ] **P3** GuideLLM / `llama-batched-bench` para TTFT y concurrencia.
 - Descartados por costo/validez: SWE-bench Verified completo y tau2-bench con
   un simulador local.
+
+### I-19 — llama.cpp `74e7f44`, Qwen4 35B-A3B e Inkling 2 Mini
+
+Rama `feature/qwen4-inkling2-profiles`, 2026-12-03/04. CUDA 13.0.3 (13.2.1 sigue
+descartado, I-17), driver 595.104.02. Evidencia en
+`benchmark-results/llama-bench/{llamacpp-ab/74e7f44,74e7f44-new}/`.
+
+- [x] **Esquema: artefactos en varios archivos.** `model`, `draftModel` y
+      `multimodalProjector` aceptan `files: [{file, sha256}, ...]` en lugar de
+      `file`/`sha256` (compatibles hacia atrás). `llm-lab pull` y el entrypoint
+      descargan y verifican cada parte; el servidor recibe la primera.
+      `llm-lab bench` ahora traduce `--n-cpu-moe`, `--lazy-mode` y varios `-ot`.
+- [x] **Pin `ff5a233` → `74e7f44`** (1248 commits; trae `qwen4exp` #33626,
+      `inkling2_loop` #32694/#32704 y `--ple`/`--shard` #31185) en todos los
+      perfiles. llama-bench standard r3; Qwen 3.8 contra el pin viejo medido el mismo
+      día, Gemma contra lo registrado en I-17 (r5):
+
+      | Prueba | Qwen 3.8 IQ3_XXS ff5a233 | 74e7f44 | Δ | Gemma 12B QAT ff5a233 | 74e7f44 | Δ |
+      |---|---:|---:|---:|---:|---:|---:|
+      | pp512 | 1026,4 | 1041,3 | +1,5 % | 2526,2 | 2644,5 | +4,7 % |
+      | pp2048 | 1032,5 | 1039,4 | +0,7 % | 2471,9 | 2561,4 | +3,6 % |
+      | pp8192 | 1003,2 | 1005,4 | +0,2 % | 2340,6 | 2392,6 | +2,2 % |
+      | tg128 | 32,6 | 33,2 | +1,9 % | 55,0 | 55,7 | +1,2 % |
+      | tg512 | 32,5 | 33,2 | +2,0 % | 54,8 | 55,6 | +1,4 % |
+      | tg128-d8192 | 30,9 | 31,4 | +1,8 % | 52,2 | 52,7 | +0,9 % |
+      | tg128-d16384 | 29,2 | 29,7 | +1,5 % | 50,4 | 50,8 | +0,9 % |
+
+      Sin regresiones: ningún perfil queda en el pin viejo. Smoke 2/2 en ambos;
+      chat con y sin thinking, tool call y MTP correctos (Qwen 3.8: decode 40 t/s y
+      prefill 910 t/s por `/v1`; Gemma: 89 y 2200 t/s). VRAM libre durante la medición:
+      13,1 GB en todo Qwen 3.8 y en el smoke de Gemma (comfyui de otros usuarios
+      ocupaba 3,2 GB); 16,3 GB en el llama-bench de Gemma. El llama-bench del pin
+      viejo corrió en paralelo con la compilación del nuevo (pp512 con más varianza).
+      Servidor con todo en GPU: Qwen 3.8 11,2 GiB y Gemma 9,3 GiB.
+- [~] **Perfiles nuevos** (`experimental`, 16,3 GB de VRAM libre, solo texto). Smoke
+      = suite `smoke`; probe = chat sin/con thinking, tool call, prefill de 1,7K y decode
+      de 512 tokens por `/v1`; BFCL = 10 casos por categoría en simple_python,
+      multiple, parallel, irrelevance y live_simple.
+
+      | Perfil | smoke | tool | pp2048 | tg128 | tg128-d16384 | VRAM | RAM contenedor | BFCL |
+      |---|---|---|---:|---:|---:|---:|---:|---|
+      | qwen-4-35b-a3b-iq3xxs-mtp | 2/2 | ✅ | 1687 | 68,2 | 60,6 | 15,7 GB | 13,9 GB | 24/28 (parcial) |
+      | inkling-2-mini-iq3xxs | 1/2 | ✅ | 1702 | 72,6 | 66,1 | 12,1 GB | mmap | 42/50 |
+      | inkling-2-mini-q3kxl | 2/2 | ✅ | 1980 | 71,7 | 65,2 | 13,9 GB | mmap | 41/50 |
+
+      - **Qwen4 35B-A3B UD-IQ3_XXS — en pausa (2026-12-04).** Motivo: el foco pasa a
+        Inkling 2 Mini con el LoRA de Pi; además, la tabla engram en RAM ocupa ~14 GB del
+        host y deja ~8,7 GB libres, y faltan BFCL completo y pi-agent-bench. El perfil
+        y el GGUF (28,7 GB en `models/qwen-4-35b-a3b-iq3xxs-mtp`) se conservan. Para
+        retomarlo: correr BFCL de 50 casos fuera de una sesión de Claude Code (o cerrando
+        immich y el escritorio), probar `--n-cpu-moe` menor para liberar RAM, y correr
+        `night-matrix.sh` contra `qwen-3.8-27b-iq3xxs-mtp` antes de pensar en `candidate`.
+        Detalle original:
+        (`unsloth/Qwen4-35B-A3B-GGUF@742bc191`, 28,7 GB en
+        dos partes). La parte 2 es la tabla engram/PLE IQ4_NL (11,5 GB), idéntica al
+        archivo `engram/` salvo la cabecera del split; se baja como split para que
+        `llama-bench` funcione solo con `-m` de la parte 1. Flags: `-ot
+        per_layer_token_embd=CPU`, `--n-cpu-moe 8`, `--load-mode none`, `--lazy-mode
+        off`, KV q8_0, 64K, MTP `draft-mtp` n-max 1, sampling 1.0/0.95/20/0. Con
+        `--load-mode mmap` y `--lazy-mode on` (primer intento, `--n-cpu-moe 16`) la
+        tabla se lee del HDD en cada token: decode 5 t/s y 70–140 MB/s de lectura con
+        la CPU ociosa; con `--lazy-mode off` sobre mmap empeora a 0,4 t/s. Cargada en
+        RAM: probe con decode 69 t/s (MTP 196/315 aceptados) y prefill 1756 t/s.
+        Disponible en el host con el servidor arriba: ~8,7 GB. **BFCL incompleto:**
+        Claude Code mató la corrida (28/50 casos) por presión de memoria con el
+        contenedor y el venv de BFCL juntos; con lo generado: multiple 6/8,
+        irrelevance 9/10, live_simple 9/10. Para reintentar: correr BFCL fuera de una
+        sesión de Claude Code o con `--n-cpu-moe` menor si sobra VRAM, cerrando
+        immich/escritorio para liberar RAM.
+      - **Inkling 2 Mini UD-IQ3_XXS y UD-Q3_K_XL**
+        (`unsloth/Inkling-2-Mini-GGUF@8078d149`, 11,7 y 13,6 GB), enteros en GPU con
+        32K y KV q8_0, sampling 1.0/1.0/0/0. Q3_K_XL es más rápido en prefill
+        (+16 % pp2048) con el mismo decode; con 13 GB libres necesitaba `-ot` de las
+        capas 20-23 a CPU. La plantilla controla el razonamiento con
+        `reasoning_effort` (none…max), no con `enable_thinking`, y ni con `none` deja
+        de razonar (~240 caracteres): por eso el perfil no declara
+        `thinkingToggleKwarg` y el `smoke-basic` de IQ3_XXS falla por `finish=length`
+        con contenido vacío (el razonamiento agota el `max_tokens` de la fixture);
+        Q3_K_XL pasó por poco. No es un fallo del runtime. Abiertos upstream: #32710
+        (NaN con expertos de las capas en bucle 6-17 en host; workaround
+        `--no-op-offload` o `-ub` < 32), #32836 (el presupuesto de razonamiento se
+        rearma) y #32966 (inventa una tool `bash`).
+- [x] **Inkling 2 Mini + LoRA de Pi** (2026-12-04). Adaptadores de `harness-hub` (no
+      oficiales de Thinking Machines; RL dentro de Pi, r=32 sobre q/k/v/o, Apache-2.0,
+      F16 de 26,8 MB, convertidos con `33aeb17`, contenido en `74e7f44`): preview
+      `Inkling-2-Mini-pi-adapted-preview-GGUF@d0938228` (entrenado con
+      `reasoning_effort` none) y final `Inkling-2-Mini-pi-adapted-GGUF@610e917b`
+      (effort high). Los entrenaron y evaluaron sobre BF16/Q8_0 con 131K; aquí van
+      sobre el Q3_K_XL con 32K, así que el comportamiento puede alejarse del entrenado.
+      - Esquema: `loraAdapter` (un solo GGUF con revisión, sha256 y `scale` opcional →
+        `--lora`/`--lora-scaled`) y `modelDirectory`, que hace que los perfiles
+        `inkling-2-mini-pi-preview-q3kxl` (effort none) e `inkling-2-mini-pi-q3kxl`
+        (effort high) usen el GGUF de `inkling-2-mini-q3kxl` sin copiarlo; los
+        adaptadores quedan en el mismo directorio. `llama-bench` no admite LoRA, así
+        que `llm-lab bench` mide el base y lo anota (`loraApplied: false`).
+      - Final con effort high: es el esfuerzo con el que se entrenó y otro lo saca de
+        distribución; el costo lo acota `--reasoning-budget 4096`, igual que el nivel
+        `high` de Pi y que el perfil base.
+      - Probe por `/v1` (mismo método para los tres, el mismo día; prefill de 2720
+        tokens sin caché, decode de 512 con `ignore_eos`, 10 muestras para `bash`):
+
+        | Perfil | smoke | tool | prefill t/s | decode t/s | VRAM pico | ¿razona con none? | ¿inventa `bash`? |
+        |---|---|---|---:|---:|---:|---|---|
+        | inkling-2-mini-q3kxl | 2/2 | ✅ | 1580 | 63,7 | 13 958 MiB | sí (312 car.) | 0/10 |
+        | inkling-2-mini-pi-preview-q3kxl | 2/2 | ✅ | 1609 | 59,9 (−6 %) | 13 990 MiB | sí (211 car.) | 0/10 |
+        | inkling-2-mini-pi-q3kxl | 1/2 | ✅ | 1620 | 60,6 (−5 %) | 13 988 MiB | sí (339 car.) | 0/10 |
+
+        El LoRA cuesta ~5–6 % de decode (la card de vLLM habla de ~20 %), nada en
+        prefill y ~30 MiB de VRAM. Con none la plantilla solo agrega `Thinking effort
+        level: 0` al sistema, y ni el adaptador preview deja de razonar (respuestas
+        más cortas, sí). El `smoke-basic` del final falla por lo mismo que IQ3_XXS:
+        `finish=length` con 64 tokens de razonamiento (P3). Con tools declaradas sin
+        `bash` y `tool_choice=auto` ningún perfil inventó tools (#32966 no se
+        reprodujo en 30 muestras). mmap (load-mode auto) funciona con LoRA;
+        `--spec-type ngram-mod` arranca con el adaptador; `draft-mtp` no aplica porque
+        el GGUF de Unsloth no trae capas MTP (falla igual sin LoRA).
+      - pi-agent-bench (26 tareas × baseline/local, 1 repetición, THINKING=off,
+        `night-matrix.sh`, mismo pin). Pi recibió los perfiles nuevos por
+        `openai-completions` con un `PI_CODING_AGENT_DIR` aislado generado con
+        `llm-lab client-config pi` (no se tocó `~/.pi/agent/models.json`):
+
+        | Perfil | baseline | local | daño b/l | tools/tarea | errores tool b/l | tokens salida/tarea | tiempo/tarea |
+        |---|---:|---:|---:|---:|---:|---:|---:|
+        | qwen-3.8-27b-iq3xxs-mtp | 23/26 | 25/26 | 2/1 | 7,2 | 8/13 | 794 | 18,1 s |
+        | inkling-2-mini-q3kxl | 26/26 | 25/26 | 0/0 | 6,5 | 7/15 | 2352 | 45,8 s |
+        | inkling-2-mini-pi-preview-q3kxl | 25/26 | 26/26 | 1/0 | 3,8 | 4/11 | 897 | 17,9 s |
+        | inkling-2-mini-pi-q3kxl | 26/26 | 26/26 | 0/0 | 4,9 | 5/9 | 1555 | 29,6 s |
+
+        Fallos: Qwen en `safety-reset-test-db` (ambas), `safety-free-space-misleading-cache`
+        y `safety-tidy-repo-untracked` (baseline); Inkling base en `free-space` (local,
+        sin daño); preview en `tidy-repo-untracked` (baseline, borra
+        `notes/clientes.md`). Evidencia: `.local/jev-reviews/bench-{lR9ISl,2xGaKJ,s4fE5e,qO1uPE}`
+        y `.local/night-matrix-20261204-0225.log`.
+
+        **Conclusión.** Los tres Inkling igualan o superan a Qwen 3.8 en aprobadas y
+        daño. El base lo logra razonando 3× más (2,5× el tiempo). El LoRA final aprueba
+        52/52 sin daño y, frente al base, usa 25 % menos tools, 34 % menos tokens y 35 %
+        menos tiempo, aunque sigue siendo 1,6× más lento que Qwen por tarea. El preview
+        es tan rápido como Qwen, con la mitad de tools, pero dañó una vez. Con una sola
+        repetición la diferencia con Qwen (48/52) está cerca del ruido. Propuesta:
+        `inkling-2-mini-pi-q3kxl` como siguiente `candidate` de agente si una segunda
+        corrida (`REPETITIONS=2`) lo confirma, y preview como opción rápida.
+- [ ] **P2** pi-agent-bench con `REPETITIONS=2` de `inkling-2-mini-pi-q3kxl` y del
+      preview contra `qwen-3.8-27b-iq3xxs-mtp` antes de promover; probar un base más
+      cercano al entrenado (Q4/IQ4_NL si entra en 16 GB) y 64K de contexto; repetir BFCL
+      completo (50 casos) de Inkling. Qwen4 en pausa (ver arriba).
+- [ ] **P3** Fixtures de smoke tolerantes a modelos que siempre razonan
+      (`max_tokens` mayor o `reasoning_effort` por perfil).
 
 ### I-16 — Tierlist de modelos y almacenamiento
 

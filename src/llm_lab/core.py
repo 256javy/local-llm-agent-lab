@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -129,6 +130,87 @@ def is_template_name(value: Any) -> bool:
     return isinstance(value, str) and value.endswith(".jinja") and value == pathlib.PurePath(value).name and not value.startswith(".")
 
 
+PROFILE_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9.-]*")
+ARTIFACT_KEYS = ("model", "draftModel", "multimodalProjector", "loraAdapter")
+LORA_SERVER_FLAGS = ("--lora", "--lora-scaled")
+
+
+def model_directory(profile: dict[str, Any]) -> str:
+    """Subdirectorio de models/ con los artefactos del perfil; `modelDirectory` permite compartir un GGUF base."""
+    return profile.get("modelDirectory") or profile["id"]
+
+
+def lora_server_arguments(profile: dict[str, Any], directory: str) -> list[str]:
+    """Flags de llama-server para `loraAdapter`, con la ruta del adaptador bajo `directory`."""
+    adapter = profile.get("loraAdapter")
+    if not adapter:
+        return []
+    path = f"{directory}/{pathlib.PurePath(adapter['file']).name}"
+    if "scale" in adapter:
+        return ["--lora-scaled", f"{path}:{adapter['scale']}"]
+    return ["--lora", path]
+
+
+def artifact_files(artifact: dict[str, Any]) -> list[dict[str, Any]]:
+    """Archivos de un artefacto: `file` único o lista `files` (GGUF divididos); el primero es el que se carga."""
+    if "files" in artifact:
+        return list(artifact["files"])
+    return [{"file": artifact["file"], "sha256": artifact.get("sha256")}]
+
+
+def is_sha256(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdefABCDEF" for char in value)
+
+
+def validate_artifact(artifact: Any, artifact_name: str, source: str) -> list[str]:
+    if not isinstance(artifact, dict):
+        return [f"{source}: {artifact_name} debe ser un objeto"]
+    errors: list[str] = []
+    if not artifact.get("repository") or "/" not in artifact.get("repository", ""):
+        errors.append(f"{source}: {artifact_name}.repository inválido")
+    if "files" in artifact:
+        if "file" in artifact or "sha256" in artifact:
+            errors.append(f"{source}: {artifact_name} usa files o file/sha256, no ambos")
+        files = artifact["files"]
+        if not isinstance(files, list) or not files:
+            return errors + [f"{source}: {artifact_name}.files debe ser una lista no vacía"]
+        names: set[str] = set()
+        for index, entry in enumerate(files):
+            label = f"{artifact_name}.files[{index}]"
+            if not isinstance(entry, dict) or set(entry) - {"file", "sha256"}:
+                errors.append(f"{source}: {label} debe tener solo file y sha256")
+                continue
+            if not isinstance(entry.get("file"), str) or not entry["file"]:
+                errors.append(f"{source}: {label}.file es obligatorio")
+                continue
+            basename = pathlib.PurePath(entry["file"]).name
+            if basename in names:
+                errors.append(f"{source}: {label}.file repite el nombre {basename}")
+            names.add(basename)
+            if entry.get("sha256") is not None and not is_sha256(entry["sha256"]):
+                errors.append(f"{source}: {label}.sha256 inválido")
+        return errors
+    if not artifact.get("file"):
+        errors.append(f"{source}: {artifact_name}.file es obligatorio")
+    checksum = artifact.get("sha256")
+    if checksum and not is_sha256(checksum):
+        errors.append(f"{source}: {artifact_name}.sha256 inválido")
+    return errors
+
+
+def validate_lora_adapter(adapter: Any, source: str) -> list[str]:
+    """Un LoRA es un único GGUF (llama.cpp no abre adaptadores divididos) con escala opcional."""
+    if not isinstance(adapter, dict):
+        return [f"{source}: loraAdapter debe ser un objeto"]
+    errors = validate_artifact({key: value for key, value in adapter.items() if key != "scale"}, "loraAdapter", source)
+    if "files" in adapter:
+        errors.append(f"{source}: loraAdapter usa file, no files")
+    scale = adapter.get("scale")
+    if "scale" in adapter and (isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale <= 0):
+        errors.append(f"{source}: loraAdapter.scale debe ser un número mayor que cero")
+    return errors
+
+
 def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[str]:
     errors: list[str] = []
     required = {"id", "displayName", "runtime", "model", "server", "requirements", "capabilities", "status"}
@@ -144,17 +226,16 @@ def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[st
             errors.append(f"{source}: runtime.{field} es obligatorio")
     if runtime.get("adapter") != "llama-cpp":
         errors.append(f"{source}: adaptador no soportado: {runtime.get('adapter')}")
-    for artifact_name in ("model", "draftModel", "multimodalProjector"):
+    for artifact_name in ARTIFACT_KEYS:
         artifact = profile.get(artifact_name)
-        if artifact is None:
-            continue
-        if not artifact.get("repository") or "/" not in artifact.get("repository", ""):
-            errors.append(f"{source}: {artifact_name}.repository inválido")
-        if not artifact.get("file"):
-            errors.append(f"{source}: {artifact_name}.file es obligatorio")
-        checksum = artifact.get("sha256")
-        if checksum and (len(checksum) != 64 or any(char not in "0123456789abcdefABCDEF" for char in checksum)):
-            errors.append(f"{source}: {artifact_name}.sha256 inválido")
+        if artifact is not None:
+            if artifact_name == "loraAdapter":
+                errors.extend(validate_lora_adapter(artifact, source))
+            else:
+                errors.extend(validate_artifact(artifact, artifact_name, source))
+    directory = profile.get("modelDirectory")
+    if directory is not None and not (isinstance(directory, str) and PROFILE_ID_PATTERN.fullmatch(directory)):
+        errors.append(f"{source}: modelDirectory debe ser un nombre de directorio como un id de perfil")
     server = profile.get("server", {})
     if not isinstance(server.get("contextSize"), int) or server.get("contextSize", 0) < 1024:
         errors.append(f"{source}: server.contextSize inválido")
@@ -162,6 +243,8 @@ def validate_profile(profile: dict[str, Any], source: str = "perfil") -> list[st
         errors.append(f"{source}: server.parallel inválido")
     if not isinstance(server.get("arguments"), list) or not all(isinstance(arg, str) for arg in server.get("arguments", [])):
         errors.append(f"{source}: server.arguments debe ser una lista de strings")
+    elif profile.get("loraAdapter") is not None and any(arg in LORA_SERVER_FLAGS for arg in server["arguments"]):
+        errors.append(f"{source}: con loraAdapter no se declara --lora/--lora-scaled en server.arguments")
     chat_template = profile.get("chatTemplate")
     if chat_template is not None:
         toggle = chat_template.get("thinkingToggleKwarg") if isinstance(chat_template, dict) else None
@@ -194,6 +277,12 @@ def load_profiles(repo_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
     if errors:
         raise LabError("Perfiles inválidos:\n- " + "\n- ".join(errors), 2)
     return profiles
+
+
+def model_path(settings: Settings, profile: dict[str, Any]) -> pathlib.Path:
+    """Ruta en el host del GGUF que se pasa a `-m` (la primera parte si el modelo está dividido)."""
+    primary = artifact_files(profile["model"])[0]["file"]
+    return settings.data_dir / "models" / model_directory(profile) / pathlib.PurePath(primary).name
 
 
 def get_profile(settings: Settings, profile_id: str) -> dict[str, Any]:
